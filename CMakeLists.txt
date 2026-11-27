@@ -1,0 +1,54 @@
+cmake_minimum_required(VERSION 3.16)
+project(DiscoBot LANGUAGES CXX)
+
+# DPP's coroutine support needs C++20 (it's propagated by the dpp target anyway).
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# ---- DPP, built from source as a static library ----
+set(BUILD_SHARED_LIBS   OFF CACHE BOOL "" FORCE)
+# DPP's static voice linking expects Unix ".a" archives, so it breaks with MSVC.
+set(BUILD_VOICE_SUPPORT OFF CACHE BOOL "" FORCE)
+set(DPP_BUILD_TEST      OFF CACHE BOOL "" FORCE)
+set(DPP_INSTALL         OFF CACHE BOOL "" FORCE)
+set(DPP_NO_VCPKG        ON  CACHE BOOL "" FORCE)
+set(DPP_NO_CONAN        ON  CACHE BOOL "" FORCE)
+
+add_subdirectory(ThirdParty/DPP)
+
+# Without DPP_STATIC the headers mark everything __declspec(dllimport/dllexport).
+# PUBLIC so it applies both when building dpp and when compiling against it.
+target_compile_definitions(dpp PUBLIC DPP_STATIC)
+
+# Bot sources. CONFIGURE_DEPENDS re-runs the glob at build time, so new files
+# dropped into src/Discord are picked up without editing this file.
+file(GLOB DISCORD_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Discord/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Discord/*.hpp")
+
+add_executable(DiscoBot src/main.cpp ${DISCORD_SOURCES})
+target_include_directories(DiscoBot PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(DiscoBot PRIVATE dpp)
+# Keep the src/ folder layout in the Visual Studio Solution Explorer.
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES src/main.cpp ${DISCORD_SOURCES})
+
+if(MSVC)
+    target_compile_options(DiscoBot PRIVATE /utf-8)
+    # Make DiscoBot the startup project when opening the generated .sln.
+    set_property(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT DiscoBot)
+endif()
+
+# DPP links statically, but its bundled OpenSSL / zlib are DLL import libraries,
+# so their DLLs must be next to the exe.
+if(WIN32 AND NOT MINGW)
+    set(DPP_WIN32_BIN "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/DPP/win32/bin")
+    add_custom_command(TARGET DiscoBot POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${DPP_WIN32_BIN}/libcrypto-3-x64.dll"
+            "${DPP_WIN32_BIN}/libssl-3-x64.dll"
+            "${DPP_WIN32_BIN}/legacy.dll"
+            "${DPP_WIN32_BIN}/zlib1.dll"
+            "${DPP_WIN32_BIN}/opus.dll"
+            "$<TARGET_FILE_DIR:DiscoBot>"
+        COMMENT "Copying DPP runtime DLLs next to DiscoBot.exe")
+endif()
