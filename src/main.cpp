@@ -15,6 +15,12 @@
 #include <vector>
 
 #include "Discord/Server.hpp"
+#include "LLM/LLMEngine.hpp"
+
+// callbacks are ran inside a threadpool, need to sync access
+std::mutex gServerListLock;
+std::unique_ptr<LLMEngine> gLLMEngine;
+
 
 std::string getEnv(const char* name) {
 #ifdef _WIN32
@@ -52,6 +58,9 @@ int main() {
         return 1;
     }
     const std::string guild_id = getEnv("DISCO_GUILD_ID");
+
+    // Load all saved server's history and their KV cache
+    loadCachedServer();
 
     // Slash commands don't need privileged intents.
     dpp::cluster bot(token, dpp::i_default_intents);
@@ -114,24 +123,31 @@ int main() {
         std::cout << "Logged in as " << bot.me.format_username() << "\n";
     });
 
-    std::map<dpp::snowflake, Server> servers;
-    // callbacks are ran inside a threadpool
-    std::mutex servers_mutex;
-
     // Fired on connect to server
-    bot.on_guild_create([&servers, &servers_mutex](const dpp::guild_create_t& event) {
-        std::lock_guard<std::mutex> lock(servers_mutex);
-        Server server = makeServer(event.created);
-        printServer(server);
-        servers[server.id] = std::move(server);
+    bot.on_guild_create([](const dpp::guild_create_t& event) {
+        std::lock_guard<std::mutex> lock(gServerListLock);
+        Server* serverPtr = findOrCreateServer(event.created);
+        if (serverPtr)
+        {
+            serverPtr->print();
+        }
+        gLLMEngine->requestInitServer(serverPtr);
     });
 
-    bot.on_guild_delete([&servers, &servers_mutex](const dpp::guild_delete_t& event) {
-        std::lock_guard<std::mutex> lock(servers_mutex);
-        servers.erase(event.deleted.id);
+    bot.on_guild_delete([](const dpp::guild_delete_t& event) {
+        std::lock_guard<std::mutex> lock(gServerListLock);
+        // does nothing for now
+        findAndEraseServer(event.deleted.id);
     });
 
-    // Blocks until the bot is shut down.
-    bot.start(dpp::st_wait);
+    // Continue and enter LLMEngine event loop
+    bot.start(dpp::st_return);
+
+    // Start the LLM Engine
+    gLLMEngine = std::make_unique<LLMEngine>(bot);
+
+    gLLMEngine->run();
+
+    // Add event loop, server init, response requested, blabla
     return 0;
 }

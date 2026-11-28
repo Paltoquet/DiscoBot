@@ -20,15 +20,24 @@ add_subdirectory(ThirdParty/DPP)
 # PUBLIC so it applies both when building dpp and when compiling against it.
 target_compile_definitions(dpp PUBLIC DPP_STATIC)
 
-# Bot sources. CONFIGURE_DEPENDS re-runs the glob at build time, so new files
-# dropped into src/Discord are picked up without editing this file.
+# ---- Src files
 file(GLOB DISCORD_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Discord/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/Discord/*.hpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Discord/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/LLM/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/LLM/*.hpp")
 
 add_executable(DiscoBot src/main.cpp ${DISCORD_SOURCES})
 target_include_directories(DiscoBot PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_include_directories(DiscoBot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/json)
 target_link_libraries(DiscoBot PRIVATE dpp)
+
+# ---- Macros
+set(DISCORD_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data" CACHE PATH "Default data directory")
+target_compile_definitions(DiscoBot PRIVATE
+    SERVER_DATA_DIR="${DISCORD_DATA_DIR}"
+)
+
 # Keep the src/ folder layout in the Visual Studio Solution Explorer.
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}/src" FILES src/main.cpp ${DISCORD_SOURCES})
 

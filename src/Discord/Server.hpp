@@ -4,21 +4,36 @@
 #include <string>
 #include <vector>
 
+class Server;
+
+void loadCachedServer();
+Server* findOrCreateServer(const dpp::guild& guild);
+void findAndEraseServer(dpp::snowflake serverId);
+
 struct Channel {
     dpp::snowflake id;
     std::string name;
     dpp::channel_type type = dpp::CHANNEL_TEXT;
     // CHANNEL_CATEGORY, Salons vocaux, Salons textuels, 0 if none
     dpp::snowflake parentId;
-    uint16_t sorting_priority = 0;
+    uint16_t sortingPriority = 0;
+
+    // LLM cache and logs
+    std::string discussionPath;
+    std::string kvCachePath;
 };
 
-struct Server {
+class Server {
+
+public:
+    Server(const dpp::guild& guild);
+
+public:
+    void initialize(dpp::cluster& bot);
+    void print();
+
+public:
     dpp::snowflake id;
     std::string name;
     std::vector<Channel> channels;
 };
-
-Server makeServer(const dpp::guild& guild);
-const char* channelTypeName(dpp::channel_type type);
-void printServer(const Server& server);
