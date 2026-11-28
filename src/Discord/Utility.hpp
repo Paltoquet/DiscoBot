@@ -3,4 +3,4 @@
 #include <dpp/dpp.h>
 #include <vector>
 
-dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::snowflake channel_id);
+dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::snowflake channelId, dpp::snowflake beforeId = 0);

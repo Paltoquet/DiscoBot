@@ -13,6 +13,8 @@ std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 #define SERVER_DATA_DIR "./data"
 #endif
 
+// ---------------------- Methods ----------------------
+
 void loadCachedServer()
 {
 
@@ -38,7 +40,7 @@ void findAndEraseServer(dpp::snowflake serverId)
     // delete all files in filesystem
 }
 
-// -------------------- Helpers --------------------
+// ---------------------- Helpers ----------------------
 const char* channelTypeName(dpp::channel_type type) {
     switch (type) {
         case dpp::CHANNEL_TEXT: return "text";
@@ -72,8 +74,7 @@ std::filesystem::path makeLLMCachePath(const dpp::guild& guild, const dpp::chann
     return result;
 }
 
-// -------------------- Server --------------------
-
+// ---------------------- Server ----------------------
 Server::Server(const dpp::guild& guild)
 {
     this->id = guild.id;
@@ -94,21 +95,50 @@ Server::Server(const dpp::guild& guild)
         [](const Channel& a, const Channel& b) { return a.sortingPriority < b.sortingPriority; });
 }
 
-void Server::initialize(dpp::cluster& bot)
+void Server::initialize(dpp::cluster* bot)
 {
     // retrieve all message history
     std::latch done(channels.size());
     std::vector<std::vector<dpp::message>> results(channels.size());
 
+    auto fetch = [](dpp::cluster* bot, dpp::snowflake channelId,
+                     std::vector<dpp::message>* out, std::latch* done) -> dpp::job {
+        try {
+            *out = co_await fetchAllMessages(*bot, channelId);
+        } catch (const std::exception& e) {
+            std::cerr << "Failed to fetch history of channel " << channelId << ": " << e.what() << "\n";
+        }
+        // Always count down, otherwise done.wait() would hang forever.
+        done->count_down();
+    };
+
     for (std::size_t i = 0; i < channels.size(); ++i) {
-        auto worker = [&bot, ch = channels[i], &out = results[i], &done]() -> dpp::job {
-            out = co_await fetchAllMessages(bot, ch.id);
-            done.count_down();
-        };
-        worker();
+        fetch(bot, channels[i].id, &results[i], &done);
     }
 
+    // avoid calling this on DPP threads
     done.wait();
+
+    // Write message to file
+    for (uint32_t channelId = 0; channelId < channels.size(); channelId++)
+    {
+        std::cout << "Channel: " << channels.at(channelId).name << std::endl;
+        const std::vector<dpp::message>& messages = results.at(channelId);
+        for (auto msg : messages)
+        {
+            std::cout << "    " << "msg: " << msg.content << std::endl;
+        }
+    }
+
+    for (uint32_t channelId = 0; channelId < channels.size(); channelId++)
+    {
+        std::cout << "Channel: " << channels.at(channelId).name << std::endl;
+        const std::vector<dpp::message>& messages = results.at(channelId);
+        for (auto msg : messages)
+        {
+            std::cout << "    " << "msg: " << msg.to_json() << std::endl;
+        }
+    }
 }
 
 void Server::print()

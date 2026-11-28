@@ -4,13 +4,12 @@
 #include <memory>
 #include <filesystem>
 
-dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::snowflake channel_id)
+dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::snowflake channelId, dpp::snowflake beforeId)
 {
     std::vector<dpp::message> all_messages;
-    dpp::snowflake before_id = 0;
 
     while (true) {
-        dpp::confirmation_callback_t cb = co_await bot.co_messages_get(channel_id, 0, before_id, 0, 100);
+        dpp::confirmation_callback_t cb = co_await bot.co_messages_get(channelId, 0, beforeId, 0, 100);
         if (cb.is_error()) {
             break;
         }
@@ -20,10 +19,10 @@ dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::sn
             break;
         }
 
-        dpp::snowflake oldest_id = UINT64_MAX;
+        dpp::snowflake oldestId = UINT64_MAX;
         for (const auto& [id, msg] : page) {
-            if (id < oldest_id) {
-                oldest_id = id;
+            if (id < oldestId) {
+                oldestId = id;
             }
             all_messages.push_back(msg);
         }
@@ -31,7 +30,7 @@ dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::sn
         if (page.size() < 100) {
             break;
         }
-        before_id = oldest_id;
+        beforeId = oldestId;
     }
 
     std::sort(all_messages.begin(), all_messages.end(), [](const dpp::message& a, const dpp::message& b) {

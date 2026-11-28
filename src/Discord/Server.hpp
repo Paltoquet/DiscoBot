@@ -29,7 +29,7 @@ public:
     Server(const dpp::guild& guild);
 
 public:
-    void initialize(dpp::cluster& bot);
+    void initialize(dpp::cluster* bot);
     void print();
 
 public:
