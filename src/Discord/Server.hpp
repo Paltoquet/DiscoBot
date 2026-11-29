@@ -1,12 +1,12 @@
 #pragma once
 
 #include <dpp/dpp.h>
+#include <filesystem>
 #include <string>
 #include <vector>
 
 class Server;
 
-void loadCachedServer();
 Server* findOrCreateServer(const dpp::guild& guild);
 void findAndEraseServer(dpp::snowflake serverId);
 
@@ -19,8 +19,8 @@ struct Channel {
     uint16_t sortingPriority = 0;
 
     // LLM cache and logs
-    std::string discussionPath;
-    std::string kvCachePath;
+    std::filesystem::path discussionPath;
+    std::filesystem::path kvCachePath;
 };
 
 class Server {
@@ -31,6 +31,9 @@ public:
 public:
     void initialize(dpp::cluster* bot);
     void print();
+
+private:
+    void downloadChannelHistory(dpp::cluster* bot, Channel* channel);
 
 public:
     dpp::snowflake id;

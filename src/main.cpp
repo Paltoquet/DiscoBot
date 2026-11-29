@@ -3,6 +3,10 @@
 // Set the DISCORD_TOKEN environment variable to your bot token before running.
 // Optionally set DISCORD_GUILD_ID to register commands instantly on one server
 // (global commands can take a while to show up).
+// 
+// Bots can be configured on:
+// https://discord.com/developers/applications/
+// Don't forged the content message permission
 
 #include <dpp/dpp.h>
 
@@ -48,7 +52,10 @@ std::vector<dpp::slashcommand> buildCommands(dpp::snowflake app_id) {
 
     dpp::slashcommand button("button", "Send a message with a clickable button", app_id);
 
-    return { ping, hello, info, button };
+    dpp::slashcommand ask("ask", "Ask the local LLM", app_id);
+    ask.add_option(dpp::command_option(dpp::co_string, "prompt", "Your question", true));
+
+    return { ping, hello, info, button, ask };
 }
 
 int main() {
@@ -59,13 +66,15 @@ int main() {
     }
     const std::string guild_id = getEnv("DISCO_GUILD_ID");
 
-    // Load all saved server's history and their KV cache
-    loadCachedServer();
-
     // Slash commands don't need privileged intents.
-    dpp::cluster bot(token, dpp::i_default_intents);
+    dpp::cluster bot(token, dpp::i_default_intents | dpp::i_message_content);
 
     bot.on_log(dpp::utility::cout_logger());
+
+    // Create the engine before connecting: guild_create events can fire as soon
+    // as bot.start() is called and they queue work on it.
+    gLLMEngine = std::make_unique<LLMEngine>(&bot);
+    gLLMEngine->initialize();
 
     bot.on_slashcommand([&bot](const dpp::slashcommand_t& event) {
         const std::string name = event.command.get_command_name();
@@ -100,6 +109,11 @@ int main() {
                         .set_style(dpp::cos_primary)
                         .set_id("discobot_click")));
             event.reply(msg);
+        } else if (name == "ask") {
+            std::string prompt = std::get<std::string>(event.get_parameter("prompt"));
+            // Acknowledge now (Discord's 3 s limit); the LLM thread edits the reply later.
+            event.thinking();
+            gLLMEngine->requestResponse(event, std::move(prompt));
         }
     });
 
@@ -130,8 +144,8 @@ int main() {
         if (serverPtr)
         {
             serverPtr->print();
+            gLLMEngine->requestInitServer(serverPtr);
         }
-        gLLMEngine->requestInitServer(serverPtr);
     });
 
     bot.on_guild_delete([](const dpp::guild_delete_t& event) {
@@ -140,14 +154,12 @@ int main() {
         findAndEraseServer(event.deleted.id);
     });
 
-    // Continue and enter LLMEngine event loop
+    // Connect in the background (DPP threads), then use the main thread as the
+    // LLM thread: run() blocks until gLLMEngine->stop() is called.
     bot.start(dpp::st_return);
-
-    // Start the LLM Engine
-    gLLMEngine = std::make_unique<LLMEngine>(bot);
-
     gLLMEngine->run();
 
-    // Add event loop, server init, response requested, blabla
+    bot.shutdown();
+    gLLMEngine.reset();
     return 0;
 }

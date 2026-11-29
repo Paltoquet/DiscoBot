@@ -5,6 +5,12 @@
 #include <memory>
 #include <filesystem>
 #include <latch>
+#include <fstream>
+#include <format>
+#include <chrono>
+#include <iostream>
+
+#include <json.hpp>
 
 std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 
@@ -14,11 +20,6 @@ std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 #endif
 
 // ---------------------- Methods ----------------------
-
-void loadCachedServer()
-{
-
-}
 
 Server* findOrCreateServer(const dpp::guild& guild)
 {
@@ -56,22 +57,22 @@ const char* channelTypeName(dpp::channel_type type) {
 
 const std::filesystem::path dataFolder = std::filesystem::path(SERVER_DATA_DIR);
 
+// Discord names are UTF-8. On Windows, building a path from a std::string
+// uses the ANSI code page, which mangles accents ("général" -> "gÃ©nÃ©ral").
+// Going through char8_t tells std::filesystem the bytes are UTF-8.
+std::filesystem::path utf8Path(const std::string& s)
+{
+    return std::filesystem::path(std::u8string(s.begin(), s.end()));
+}
+
 std::filesystem::path makeChannelLogPath(const dpp::guild& guild, const dpp::channel& channel)
 {
-    std::filesystem::path result = dataFolder;
-    result.append(guild.name);
-    result.append(channel.name);
-    result.replace_extension(".json");
-    return result;
+    return dataFolder / utf8Path(guild.name) / utf8Path(channel.name + ".json");
 }
 
 std::filesystem::path makeLLMCachePath(const dpp::guild& guild, const dpp::channel& channel)
 {
-    std::filesystem::path result = dataFolder;
-    result.append(guild.name);
-    result.append(channel.name);
-    result.replace_extension(".kv");
-    return result;
+    return dataFolder / utf8Path(guild.name) / utf8Path(channel.name + ".kv");
 }
 
 // ---------------------- Server ----------------------
@@ -87,7 +88,7 @@ Server::Server(const dpp::guild& guild)
         if (const dpp::channel* c = dpp::find_channel(channel_id)) {
             std::filesystem::path conversationPath = makeChannelLogPath(guild, *c);
             std::filesystem::path kvCachePath = makeLLMCachePath(guild, *c);
-            this->channels.emplace_back(c->id, c->name, c->get_type(), c->parent_id, c->position, conversationPath.string(), kvCachePath.string());
+            this->channels.emplace_back(c->id, c->name, c->get_type(), c->parent_id, c->position, conversationPath, kvCachePath);
         }
     }
 
@@ -97,48 +98,88 @@ Server::Server(const dpp::guild& guild)
 
 void Server::initialize(dpp::cluster* bot)
 {
-    // retrieve all message history
-    std::latch done(channels.size());
-    std::vector<std::vector<dpp::message>> results(channels.size());
+    for (uint32_t i = 0; i < this->channels.size(); i++)
+    {
+        Channel* currentChannel = &this->channels[i];
+        // check if history exists first
+        std::error_code ec;
+        bool isCategory = currentChannel->type == dpp::CHANNEL_CATEGORY;
+        bool historyPresent = std::filesystem::exists(currentChannel->discussionPath, ec);
+
+        if (!isCategory)
+        {
+            if (ec || !historyPresent)
+            {
+                // could use the latch here
+                downloadChannelHistory(bot, currentChannel);
+            }
+        }
+    }
+}
+
+void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
+{
+    // std::latch done(channels.size());
+    std::latch done(1);
+    std::vector<dpp::message> results;
 
     auto fetch = [](dpp::cluster* bot, dpp::snowflake channelId,
-                     std::vector<dpp::message>* out, std::latch* done) -> dpp::job {
-        try {
-            *out = co_await fetchAllMessages(*bot, channelId);
-        } catch (const std::exception& e) {
-            std::cerr << "Failed to fetch history of channel " << channelId << ": " << e.what() << "\n";
-        }
-        // Always count down, otherwise done.wait() would hang forever.
-        done->count_down();
-    };
+        std::vector<dpp::message>* out, std::latch* done) -> dpp::job {
+            try {
+                *out = co_await fetchAllMessages(*bot, channelId);
+            }
+            catch (const std::exception& e) {
+                std::cerr << "Failed to fetch history of channel " << channelId << ": " << e.what() << "\n";
+            }
+            // Always count down, otherwise done.wait() would hang forever.
+            done->count_down();
+        };
 
-    for (std::size_t i = 0; i < channels.size(); ++i) {
-        fetch(bot, channels[i].id, &results[i], &done);
-    }
+    fetch(bot, channel->id, &results, &done);
 
-    // avoid calling this on DPP threads
     done.wait();
 
-    // Write message to file
-    for (uint32_t channelId = 0; channelId < channels.size(); channelId++)
+    // Save to file:
+    // {
+    //     "Channel": "ChannelName",
+    //     "msgs": [ { "timeStamp": int64, "dateUTC": "...", "author": "...", "content": "..." }, ... ]
+    // }
+    nlohmann::json msgHistory;
+    msgHistory["Channel"] = channel->name;
+    nlohmann::ordered_json msgs = nlohmann::json::array();
+
+    for (const dpp::message& msg : results)
     {
-        std::cout << "Channel: " << channels.at(channelId).name << std::endl;
-        const std::vector<dpp::message>& messages = results.at(channelId);
-        for (auto msg : messages)
-        {
-            std::cout << "    " << "msg: " << msg.content << std::endl;
-        }
+        auto utc_sec = std::chrono::floor<std::chrono::seconds>(
+            std::chrono::system_clock::from_time_t(msg.sent));
+
+        nlohmann::json entry;
+        entry["timeStamp"] = static_cast<int64_t>(msg.sent);
+        entry["dateUTC"] = std::format("{:%Y-%m-%d %H:%M:%S}", utc_sec);
+        // global_name is empty for users that never set a display name
+        entry["author"] = msg.author.global_name.empty() ? msg.author.username : msg.author.global_name;
+        entry["content"] = msg.content;
+        msgs.push_back(std::move(entry));
+    }
+    msgHistory["msgs"] = std::move(msgs);
+
+    const std::filesystem::path& outPath = channel->discussionPath;
+    std::error_code ec;
+    std::filesystem::create_directories(outPath.parent_path(), ec);
+    if (ec)
+    {
+        std::cerr << "Failed to create directory " << outPath.parent_path() << ": " << ec.message() << "\n";
+        return;
     }
 
-    for (uint32_t channelId = 0; channelId < channels.size(); channelId++)
+    std::ofstream out(outPath, std::ios::binary | std::ios::trunc);
+    if (!out)
     {
-        std::cout << "Channel: " << channels.at(channelId).name << std::endl;
-        const std::vector<dpp::message>& messages = results.at(channelId);
-        for (auto msg : messages)
-        {
-            std::cout << "    " << "msg: " << msg.to_json() << std::endl;
-        }
+        std::cerr << "Failed to open " << outPath << " for writing\n";
+        return;
     }
+    // replace invalid UTF-8 instead of throwing
+    out << msgHistory.dump(4, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 void Server::print()
