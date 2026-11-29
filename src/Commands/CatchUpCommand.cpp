@@ -59,7 +59,7 @@ void CatchUpCommand::process(LLMEngine* engine)
 	// append all the content to the channel json file
 	m_server->appendChannelMessages(channelPtr, results);
 
-#ifdef DEBUG
+#ifdef _DEBUG
 	std::cout << "catch up content:" << std::endl;
 	for (auto msg : results)
 	{
