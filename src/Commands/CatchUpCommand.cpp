@@ -51,15 +51,20 @@ void CatchUpCommand::process(LLMEngine* engine)
 			done->count_down();
 		};
 
-	fetch(engine->bot(), m_channelId, channelPtr->lastMessageSent, &results, &done);
+	// add an extra + 1 second to avoid retrieving the lastMessageSent 
+	fetch(engine->bot(), m_channelId, channelPtr->lastMessageSent + 1, &results, &done);
 
 	done.wait();
 
+	// append all the content to the channel json file
+
+#ifdef DEBUG
 	std::cout << "catch up content:" << std::endl;
 	for (auto msg : results)
 	{
 		std::cout << msg.author.global_name << ": " << msg.content << std::endl;
 	}
+#endif
 
 	done.wait();
 	

@@ -128,11 +128,12 @@ void Server::downloadContent(dpp::cluster* bot)
 
 void Server::loadFromDisk()
 {
-    for (auto channel : this->channels)
+    for (uint32_t i = 0; i < this->channels.size(); i++)
     {
-        if (channel.type != dpp::CHANNEL_CATEGORY)
+        Channel* currentChannel = &this->channels[i];
+        if (currentChannel->type != dpp::CHANNEL_CATEGORY)
         {
-            loadChannelFromDisk(&channel);
+            loadChannelFromDisk(currentChannel);
         }
     }
 }
