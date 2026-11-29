@@ -8,6 +8,7 @@
 class Server;
 
 Server* findOrCreateServer(const dpp::guild& guild);
+Server* findServer(const dpp::snowflake guildId);
 void findAndEraseServer(dpp::snowflake serverId);
 
 struct Channel {
@@ -21,6 +22,9 @@ struct Channel {
     // LLM cache and logs
     std::filesystem::path discussionPath;
     std::filesystem::path kvCachePath;
+
+    // Message processing
+    time_t lastMessageSent = 0;
 };
 
 class Server {
@@ -29,11 +33,13 @@ public:
     Server(const dpp::guild& guild);
 
 public:
-    void initialize(dpp::cluster* bot);
+    void downloadContent(dpp::cluster* bot);
+    void loadFromDisk();
     void print();
 
 private:
     void downloadChannelHistory(dpp::cluster* bot, Channel* channel);
+    void loadChannelFromDisk(Channel* channel);
 
 public:
     dpp::snowflake id;

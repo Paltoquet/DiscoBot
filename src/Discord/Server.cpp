@@ -19,8 +19,7 @@ std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 #define SERVER_DATA_DIR "./data"
 #endif
 
-// ---------------------- Methods ----------------------
-
+// ---------------------- Utilities ----------------------
 Server* findOrCreateServer(const dpp::guild& guild)
 {
     auto serverIt = gServers.find(guild.id);
@@ -30,6 +29,16 @@ Server* findOrCreateServer(const dpp::guild& guild)
         dpp::snowflake serverId = server->id;
         gServers[serverId] = std::move(server);
         return gServers[serverId].get();
+    }
+    return serverIt->second.get();
+}
+
+Server* findServer(const dpp::snowflake guildId)
+{
+    auto serverIt = gServers.find(guildId);
+    if (serverIt == gServers.end())
+    {
+        return nullptr;
     }
     return serverIt->second.get();
 }
@@ -59,7 +68,6 @@ const std::filesystem::path dataFolder = std::filesystem::path(SERVER_DATA_DIR);
 
 // Discord names are UTF-8. On Windows, building a path from a std::string
 // uses the ANSI code page, which mangles accents ("général" -> "gÃ©nÃ©ral").
-// Going through char8_t tells std::filesystem the bytes are UTF-8.
 std::filesystem::path utf8Path(const std::string& s)
 {
     return std::filesystem::path(std::u8string(s.begin(), s.end()));
@@ -96,7 +104,8 @@ Server::Server(const dpp::guild& guild)
         [](const Channel& a, const Channel& b) { return a.sortingPriority < b.sortingPriority; });
 }
 
-void Server::initialize(dpp::cluster* bot)
+// ---------------------- Public methods ----------------------
+void Server::downloadContent(dpp::cluster* bot)
 {
     for (uint32_t i = 0; i < this->channels.size(); i++)
     {
@@ -117,6 +126,18 @@ void Server::initialize(dpp::cluster* bot)
     }
 }
 
+void Server::loadFromDisk()
+{
+    for (auto channel : this->channels)
+    {
+        if (channel.type != dpp::CHANNEL_CATEGORY)
+        {
+            loadChannelFromDisk(&channel);
+        }
+    }
+}
+
+// ---------------------- Private Methods ----------------------
 void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
 {
     // std::latch done(channels.size());
@@ -131,7 +152,6 @@ void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
             catch (const std::exception& e) {
                 std::cerr << "Failed to fetch history of channel " << channelId << ": " << e.what() << "\n";
             }
-            // Always count down, otherwise done.wait() would hang forever.
             done->count_down();
         };
 
@@ -180,6 +200,45 @@ void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
     }
     // replace invalid UTF-8 instead of throwing
     out << msgHistory.dump(4, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+void Server::loadChannelFromDisk(Channel* channel)
+{
+    channel->lastMessageSent = 0;
+
+    std::ifstream in(channel->discussionPath, std::ios::binary);
+    if (!in)
+    {
+        std::cerr << "Failed to open " << channel->discussionPath << " for reading\n";
+        return;
+    }
+
+    // allow_exceptions = false: a corrupted file gives a "discarded" value instead of throwing
+    nlohmann::json msgHistory = nlohmann::json::parse(in, nullptr, false);
+    if (msgHistory.is_discarded())
+    {
+        std::cerr << "Failed to parse " << channel->discussionPath << "\n";
+        return;
+    }
+
+    auto msgsIt = msgHistory.find("msgs");
+    if (msgsIt == msgHistory.end() || !msgsIt->is_array())
+    {
+        return;
+    }
+
+    if (msgsIt->empty())
+    {
+        return;
+    }
+
+    // Messages are written oldest first, so the newest is the last one.
+    const nlohmann::json& lastMsg = msgsIt->back();
+    auto tsIt = lastMsg.find("timeStamp");
+    if (tsIt != lastMsg.end() && tsIt->is_number_integer())
+    {
+        channel->lastMessageSent = static_cast<time_t>(tsIt->get<int64_t>());
+    }
 }
 
 void Server::print()

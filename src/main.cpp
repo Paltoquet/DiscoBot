@@ -24,7 +24,7 @@
 // callbacks are ran inside a threadpool, need to sync access
 std::mutex gServerListLock;
 std::unique_ptr<LLMEngine> gLLMEngine;
-
+std::string gBotName = "@CCPBot";
 
 std::string getEnv(const char* name) {
 #ifdef _WIN32
@@ -48,14 +48,7 @@ std::vector<dpp::slashcommand> buildCommands(dpp::snowflake app_id) {
     dpp::slashcommand hello("hello", "Say hello to someone", app_id);
     hello.add_option(dpp::command_option(dpp::co_user, "user", "Who to greet", false));
 
-    dpp::slashcommand info("info", "Show an embed with some bot info", app_id);
-
-    dpp::slashcommand button("button", "Send a message with a clickable button", app_id);
-
-    dpp::slashcommand ask("ask", "Ask the local LLM", app_id);
-    ask.add_option(dpp::command_option(dpp::co_string, "prompt", "Your question", true));
-
-    return { ping, hello, info, button, ask };
+    return { ping, hello };
 }
 
 int main() {
@@ -71,8 +64,7 @@ int main() {
 
     bot.on_log(dpp::utility::cout_logger());
 
-    // Create the engine before connecting: guild_create events can fire as soon
-    // as bot.start() is called and they queue work on it.
+    // Start LLM engine before the bots
     gLLMEngine = std::make_unique<LLMEngine>(&bot);
     gLLMEngine->initialize();
 
@@ -89,38 +81,6 @@ int main() {
                 target = std::get<dpp::snowflake>(param);
             }
             event.reply("Hello, " + dpp::user::get_mention(target) + "! :wave:");
-        } else if (name == "info") {
-            dpp::embed embed = dpp::embed()
-                .set_color(dpp::colors::sti_blue)
-                .set_title("DiscoBot")
-                .set_description("A tiny bot written in C++ with D++.")
-                .add_field("Library", DPP_VERSION_TEXT, true)
-                .add_field("Servers", std::to_string(dpp::get_guild_count()), true)
-                .set_footer(dpp::embed_footer().set_text("Requested by " + event.command.get_issuing_user().username))
-                .set_timestamp(time(nullptr));
-            event.reply(dpp::message(event.command.channel_id, embed));
-        } else if (name == "button") {
-            dpp::message msg(event.command.channel_id, "Click the button!");
-            msg.add_component(
-                dpp::component().add_component(
-                    dpp::component()
-                        .set_type(dpp::cot_button)
-                        .set_label("Click me")
-                        .set_style(dpp::cos_primary)
-                        .set_id("discobot_click")));
-            event.reply(msg);
-        } else if (name == "ask") {
-            std::string prompt = std::get<std::string>(event.get_parameter("prompt"));
-            // Acknowledge now (Discord's 3 s limit); the LLM thread edits the reply later.
-            event.thinking();
-            gLLMEngine->requestResponse(event, std::move(prompt));
-        }
-    });
-
-    bot.on_button_click([](const dpp::button_click_t& event) {
-        if (event.custom_id == "discobot_click") {
-            event.reply(dpp::message("You clicked the button, " + event.command.get_issuing_user().get_mention() + "!")
-                            .set_flags(dpp::m_ephemeral));
         }
     });
 
@@ -152,6 +112,16 @@ int main() {
         std::lock_guard<std::mutex> lock(gServerListLock);
         // does nothing for now
         findAndEraseServer(event.deleted.id);
+    });
+
+    bot.on_message_create([&](const dpp::message_create_t& event) {
+
+        // catch up command
+        if (event.msg.content.find("catchup") != std::string::npos)
+        {
+            Server* serverPtr = findServer(event.msg.guild_id);
+            gLLMEngine->requestCatchUp(serverPtr, event.msg.channel_id);
+        }
     });
 
     // Connect in the background (DPP threads), then use the main thread as the
