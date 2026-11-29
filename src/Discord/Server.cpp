@@ -9,6 +9,7 @@
 #include <format>
 #include <chrono>
 #include <iostream>
+#include <unordered_map>
 
 #include <json.hpp>
 
@@ -19,7 +20,32 @@ std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 #define SERVER_DATA_DIR "./data"
 #endif
 
+const std::filesystem::path dataFolder = std::filesystem::path(SERVER_DATA_DIR);
+
 // ---------------------- Utilities ----------------------
+const char* channelTypeName(dpp::channel_type type) {
+    switch (type) {
+    case dpp::CHANNEL_TEXT: return "text";
+    case dpp::CHANNEL_VOICE: return "voice";
+    case dpp::CHANNEL_CATEGORY: return "category";
+    case dpp::CHANNEL_ANNOUNCEMENT: return "announcement";
+    case dpp::CHANNEL_STAGE: return "stage";
+    case dpp::CHANNEL_FORUM: return "forum";
+    case dpp::CHANNEL_MEDIA: return "media";
+    default: return "other";
+    }
+}
+
+dpp::channel_type channelTypeFromName(const std::string& name) {
+    if (name == "voice") return dpp::CHANNEL_VOICE;
+    if (name == "category") return dpp::CHANNEL_CATEGORY;
+    if (name == "announcement") return dpp::CHANNEL_ANNOUNCEMENT;
+    if (name == "stage") return dpp::CHANNEL_STAGE;
+    if (name == "forum") return dpp::CHANNEL_FORUM;
+    if (name == "media") return dpp::CHANNEL_MEDIA;
+    return dpp::CHANNEL_TEXT;
+}
+
 // Channel logs are JSON Lines: one message object per line, oldest first.
 // {"timeStamp":int64,"dateUTC":"...","author":"...","content":"..."}
 static nlohmann::ordered_json messageToJson(const dpp::message& msg)
@@ -33,6 +59,31 @@ static nlohmann::ordered_json messageToJson(const dpp::message& msg)
     // global_name is empty for users that never set a display name
     entry["author"] = msg.author.global_name.empty() ? msg.author.username : msg.author.global_name;
     entry["content"] = msg.content;
+    return entry;
+}
+
+static nlohmann::ordered_json channelToJson(const Channel& channel)
+{
+    nlohmann::ordered_json entry;
+    entry["id"] = static_cast<int64_t>(channel.id);
+    entry["name"] = channel.name;
+    entry["type"] = channelTypeName(channel.type);
+    entry["parentId"] = static_cast<int64_t>(channel.parentId);
+    return entry;
+}
+
+static nlohmann::ordered_json serverToJson(const Server& server)
+{
+    nlohmann::ordered_json entry;
+    entry["id"] = static_cast<int64_t>(server.id);
+    entry["name"] = server.name;
+
+    nlohmann::ordered_json channels = nlohmann::ordered_json::array();
+    for (const Channel& channel : server.channels)
+    {
+        channels.push_back(channelToJson(channel));
+    }
+    entry["channels"] = std::move(channels);
     return entry;
 }
 
@@ -77,21 +128,6 @@ void findAndEraseServer(dpp::snowflake serverId)
 }
 
 // ---------------------- Helpers ----------------------
-const char* channelTypeName(dpp::channel_type type) {
-    switch (type) {
-        case dpp::CHANNEL_TEXT: return "text";
-        case dpp::CHANNEL_VOICE: return "voice";
-        case dpp::CHANNEL_CATEGORY: return "category";
-        case dpp::CHANNEL_ANNOUNCEMENT: return "announcement";
-        case dpp::CHANNEL_STAGE: return "stage";
-        case dpp::CHANNEL_FORUM: return "forum";
-        case dpp::CHANNEL_MEDIA: return "media";
-        default: return "other";
-    }
-}
-
-const std::filesystem::path dataFolder = std::filesystem::path(SERVER_DATA_DIR);
-
 // Discord names are UTF-8. On Windows, building a path from a std::string
 // uses the ANSI code page, which mangles accents ("général" -> "gÃ©nÃ©ral").
 std::filesystem::path utf8Path(const std::string& s)
@@ -99,14 +135,19 @@ std::filesystem::path utf8Path(const std::string& s)
     return std::filesystem::path(std::u8string(s.begin(), s.end()));
 }
 
-std::filesystem::path makeChannelLogPath(const dpp::guild& guild, const dpp::channel& channel)
+std::filesystem::path makeServerDescriptionPath(const dpp::guild& guild)
 {
-    return dataFolder / utf8Path(guild.name) / utf8Path(channel.name + ".jsonl");
+    return dataFolder / utf8Path(guild.name) / utf8Path(guild.name + ".json");
 }
 
-std::filesystem::path makeLLMCachePath(const dpp::guild& guild, const dpp::channel& channel)
+std::filesystem::path makeChannelLogPath(const std::string& serverName, const std::string& channelName)
 {
-    return dataFolder / utf8Path(guild.name) / utf8Path(channel.name + ".kv");
+    return dataFolder / utf8Path(serverName) / "channel" / utf8Path(channelName + ".jsonl");
+}
+
+std::filesystem::path makeLLMCachePath(const std::string& serverName, const std::string& channelName)
+{
+    return dataFolder / utf8Path(serverName) / "channel" / utf8Path(channelName + ".kv");
 }
 
 // ---------------------- Server ----------------------
@@ -115,13 +156,12 @@ Server::Server(const dpp::guild& guild)
     this->id = guild.id;
     this->name = guild.name;
     this->channels.reserve(guild.channels.size());
+    this->descriptionPath = makeServerDescriptionPath(guild);
 
-    // The guild only stores channel ids; the channel objects live in DPP's cache,
-    // which is filled from the same GUILD_CREATE payload before the event fires.
     for (dpp::snowflake channel_id : guild.channels) {
         if (const dpp::channel* c = dpp::find_channel(channel_id)) {
-            std::filesystem::path conversationPath = makeChannelLogPath(guild, *c);
-            std::filesystem::path kvCachePath = makeLLMCachePath(guild, *c);
+            std::filesystem::path conversationPath = makeChannelLogPath(guild.name, c->name);
+            std::filesystem::path kvCachePath = makeLLMCachePath(guild.name, c->name);
             this->channels.emplace_back(c->id, c->name, c->get_type(), c->parent_id, c->position, conversationPath, kvCachePath);
         }
     }
@@ -130,8 +170,52 @@ Server::Server(const dpp::guild& guild)
         [](const Channel& a, const Channel& b) { return a.sortingPriority < b.sortingPriority; });
 }
 
+Server::Server(const std::filesystem::path& disc)
+{
+    this->descriptionPath = disc;
+    loadFromDisk();
+}
+
+
 // ---------------------- Public methods ----------------------
-void Server::downloadContent(dpp::cluster* bot)
+
+void Server::saveDescriptionToDisk()
+{
+    std::error_code ec;
+    std::filesystem::create_directories(descriptionPath.parent_path(), ec);
+    if (ec)
+    {
+        std::cerr << "Failed to create directory " << descriptionPath.parent_path() << ": " << ec.message() << "\n";
+        return;
+    }
+
+    std::ofstream out(descriptionPath, std::ios::binary | std::ios::trunc);
+    if (!out)
+    {
+        std::cerr << "Failed to open " << descriptionPath << " for writing\n";
+        return;
+    }
+
+    // serialize
+    nlohmann::ordered_json entry = serverToJson(*this);
+    out << entry.dump(4, '    ', false, nlohmann::json::error_handler_t::replace);
+}
+
+void Server::loadFromDisk()
+{
+    loadServerDescriptionFromDisk();
+
+    for (uint32_t i = 0; i < this->channels.size(); i++)
+    {
+        Channel* currentChannel = &this->channels[i];
+        if (currentChannel->type != dpp::CHANNEL_CATEGORY)
+        {
+            loadChannelFromDisk(currentChannel);
+        }
+    }
+}
+
+void Server::downloadChatLogs(dpp::cluster* bot)
 {
     for (uint32_t i = 0; i < this->channels.size(); i++)
     {
@@ -145,21 +229,9 @@ void Server::downloadContent(dpp::cluster* bot)
         {
             if (ec || !historyPresent)
             {
-                // could use the latch here
+                // could reuse the latch here
                 downloadChannelHistory(bot, currentChannel);
             }
-        }
-    }
-}
-
-void Server::loadFromDisk()
-{
-    for (uint32_t i = 0; i < this->channels.size(); i++)
-    {
-        Channel* currentChannel = &this->channels[i];
-        if (currentChannel->type != dpp::CHANNEL_CATEGORY)
-        {
-            loadChannelFromDisk(currentChannel);
         }
     }
 }
@@ -222,6 +294,50 @@ void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
         return;
     }
     writeMessageLines(out, results);
+}
+
+void Server::loadServerDescriptionFromDisk()
+{
+    std::ifstream in(descriptionPath, std::ios::binary);
+    if (!in)
+    {
+        std::cerr << "Failed to open " << descriptionPath << " for reading\n";
+        return;
+    }
+
+    // allow_exceptions = false: a corrupted file gives a "discarded" value instead of throwing
+    nlohmann::json description = nlohmann::json::parse(in, nullptr, false);
+    if (description.is_discarded())
+    {
+        std::cerr << "Failed to parse " << descriptionPath << "\n";
+        return;
+    }
+
+    // Written by serverToJson: { "id", "name", "channels": [ { "id", "name", "type", "parentId" } ] }
+    this->id = static_cast<uint64_t>(description.value("id", int64_t(0)));
+    this->name = description.value("name", std::string());
+
+    this->channels.clear();
+    auto channelsIt = description.find("channels");
+    if (channelsIt == description.end() || !channelsIt->is_array())
+    {
+        return;
+    }
+
+    this->channels.reserve(channelsIt->size());
+    for (const nlohmann::json& c : *channelsIt)
+    {
+        dpp::snowflake channelId = static_cast<uint64_t>(c.value("id", int64_t(0)));
+        std::string channelName = c.value("name", std::string());
+        dpp::channel_type type = channelTypeFromName(c.value("type", std::string()));
+        dpp::snowflake parentId = static_cast<uint64_t>(c.value("parentId", int64_t(0)));
+
+        // The file is written in the already sorted order, so the index keeps that order on reload.
+        uint16_t sortingPriority = static_cast<uint16_t>(this->channels.size());
+
+        this->channels.emplace_back(channelId, channelName, type, parentId, sortingPriority,
+            makeChannelLogPath(this->name, channelName), makeLLMCachePath(this->name, channelName));
+    }
 }
 
 void Server::loadChannelFromDisk(Channel* channel)

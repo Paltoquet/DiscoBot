@@ -31,19 +31,25 @@ class Server {
 
 public:
     Server(const dpp::guild& guild);
+    Server(const std::filesystem::path& disc);
 
 public:
-    void downloadContent(dpp::cluster* bot);
+    void downloadChatLogs(dpp::cluster* bot);
+    void saveDescriptionToDisk();
     void loadFromDisk();
     void appendChannelMessages(Channel* channel, const std::vector<dpp::message>& messages);
     void print();
 
 private:
     void downloadChannelHistory(dpp::cluster* bot, Channel* channel);
+    void loadServerDescriptionFromDisk();
     void loadChannelFromDisk(Channel* channel);
 
 public:
     dpp::snowflake id;
     std::string name;
     std::vector<Channel> channels;
+
+    // serialized description, used to check for new channels
+    std::filesystem::path descriptionPath;
 };
