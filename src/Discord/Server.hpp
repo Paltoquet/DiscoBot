@@ -35,6 +35,7 @@ public:
 public:
     void downloadContent(dpp::cluster* bot);
     void loadFromDisk();
+    void appendChannelMessages(Channel* channel, const std::vector<dpp::message>& messages);
     void print();
 
 private:

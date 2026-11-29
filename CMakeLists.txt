@@ -25,7 +25,9 @@ file(GLOB DISCORD_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Discord/*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/Discord/*.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/LLM/*.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/LLM/*.hpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/LLM/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Commands/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/Commands/*.hpp")
 
 add_executable(DiscoBot src/main.cpp ${DISCORD_SOURCES})
 target_include_directories(DiscoBot PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

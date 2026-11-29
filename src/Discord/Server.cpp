@@ -20,6 +20,21 @@ std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 #endif
 
 // ---------------------- Utilities ----------------------
+// One entry of the channel log "msgs" array
+static nlohmann::json messageToJson(const dpp::message& msg)
+{
+    auto utc_sec = std::chrono::floor<std::chrono::seconds>(
+        std::chrono::system_clock::from_time_t(msg.sent));
+
+    nlohmann::json entry;
+    entry["timeStamp"] = static_cast<int64_t>(msg.sent);
+    entry["dateUTC"] = std::format("{:%Y-%m-%d %H:%M:%S}", utc_sec);
+    // global_name is empty for users that never set a display name
+    entry["author"] = msg.author.global_name.empty() ? msg.author.username : msg.author.global_name;
+    entry["content"] = msg.content;
+    return entry;
+}
+
 Server* findOrCreateServer(const dpp::guild& guild)
 {
     auto serverIt = gServers.find(guild.id);
@@ -138,6 +153,52 @@ void Server::loadFromDisk()
     }
 }
 
+void Server::appendChannelMessages(Channel* channel, const std::vector<dpp::message>& messages)
+{
+    if (messages.empty())
+    {
+        return;
+    }
+
+    std::ifstream in(channel->discussionPath, std::ios::binary);
+    if (!in)
+    {
+        std::cerr << "Failed to open " << channel->discussionPath << " for reading\n";
+        return;
+    }
+
+    nlohmann::json msgHistory = nlohmann::json::parse(in, nullptr, false);
+    in.close();
+    if (msgHistory.is_discarded())
+    {
+        std::cerr << "Failed to parse " << channel->discussionPath << "\n";
+        return;
+    }
+
+    nlohmann::json& msgs = msgHistory["msgs"];
+    if (!msgs.is_array())
+    {
+        msgs = nlohmann::json::array();
+    }
+
+    // messages come from fetchAllMessagesSince(lastMessageSent + 1), sorted oldest first,
+    // so they are all newer than the file content: the right place is the end.
+    for (const dpp::message& msg : messages)
+    {
+        msgs.push_back(messageToJson(msg));
+    }
+
+    std::ofstream out(channel->discussionPath, std::ios::binary | std::ios::trunc);
+    if (!out)
+    {
+        std::cerr << "Failed to open " << channel->discussionPath << " for writing\n";
+        return;
+    }
+    out << msgHistory.dump(4, ' ', false, nlohmann::json::error_handler_t::replace);
+
+    channel->lastMessageSent = messages.back().sent;
+}
+
 // ---------------------- Private Methods ----------------------
 void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
 {
@@ -171,16 +232,7 @@ void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
 
     for (const dpp::message& msg : results)
     {
-        auto utc_sec = std::chrono::floor<std::chrono::seconds>(
-            std::chrono::system_clock::from_time_t(msg.sent));
-
-        nlohmann::json entry;
-        entry["timeStamp"] = static_cast<int64_t>(msg.sent);
-        entry["dateUTC"] = std::format("{:%Y-%m-%d %H:%M:%S}", utc_sec);
-        // global_name is empty for users that never set a display name
-        entry["author"] = msg.author.global_name.empty() ? msg.author.username : msg.author.global_name;
-        entry["content"] = msg.content;
-        msgs.push_back(std::move(entry));
+        msgs.push_back(messageToJson(msg));
     }
     msgHistory["msgs"] = std::move(msgs);
 
