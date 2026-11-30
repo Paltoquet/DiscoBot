@@ -21,35 +21,35 @@ class LLMEngine;
 class ICommand
 {
 public:
-	enum CommandType : uint8_t {
-		INIT_SERVER,
-		CATCH_UP,
-		PROMPT,
-		WIPE,
-		UNKNOWN
-	};
+    enum CommandType : uint8_t {
+        INIT_SERVER,
+        CATCH_UP,
+        PROMPT,
+        WIPE,
+        UNKNOWN
+    };
 
 public:
-	explicit ICommand(CommandType type) : m_type(type) {}
-	virtual ~ICommand() = default;
+    explicit ICommand(CommandType type) : m_type(type) {}
+    virtual ~ICommand() = default;
 
-	virtual void process(LLMEngine* engine) = 0;
-	CommandType type() const { return m_type; }
+    virtual void process(LLMEngine* engine) = 0;
+    CommandType type() const { return m_type; }
 
 private:
-	CommandType m_type;
+    CommandType m_type;
 };
 
 class PromptCommand : public ICommand
 {
 public:
-	// The event is copied: it must outlive the DPP callback that created it.
-	PromptCommand(const dpp::slashcommand_t& event, std::string prompt);
+    // The event is copied: it must outlive the DPP callback that created it.
+    PromptCommand(const dpp::slashcommand_t& event, std::string prompt);
 
 public:
-	void process(LLMEngine* engine) override;
+    void process(LLMEngine* engine) override;
 
 private:
-	dpp::slashcommand_t m_event;
-	std::string m_prompt;
+    dpp::slashcommand_t m_event;
+    std::string m_prompt;
 };
