@@ -4,7 +4,10 @@
 #include <memory>
 #include <filesystem>
 
+// timestamp message are done relative to discord creation, January 1, 2015
 const uint64_t kDiscordEpochMs = 1420070400000ull;
+// Discord rejects messages longer than 2000 characters.
+static constexpr size_t kMaxMessageLength = 2000;
 
 // Discord's snowflake is a 64 bit identifier where:
 // 63..22	42 bits	Milliseconds elapsed since Discord epoch (2015-01-01T00:00:00.000Z, i.e., 1420070400000 Unix ms)
@@ -20,6 +23,71 @@ dpp::snowflake time_t_to_snowflake(std::time_t t) {
         return dpp::snowflake{ 0 };
     }
     return dpp::snowflake{ (unix_ms - kDiscordEpochMs) << 22 };
+}
+
+// Split the catch-up text into chunks Discord accepts, cutting between lines when possible.
+std::vector<std::string> splitForDiscord(const std::vector<std::string>& lines)
+{
+    std::vector<std::string> chunks;
+    std::string current;
+
+    for (std::string line : lines)
+    {
+        // A single line too long for one message: cut it, without splitting a UTF-8 character
+        while (line.size() > kMaxMessageLength)
+        {
+            size_t cut = kMaxMessageLength;
+            // the 2 first byte of a character can mark a continuous character used for emoji
+            byte utfContinuationMask = 0x80;
+            while (cut > 0 && (static_cast<unsigned char>(line[cut]) & 0xC0) == utfContinuationMask)
+            {
+                cut--; // continuation byte, move back to the start of the character
+            }
+            if (!current.empty())
+            {
+                chunks.push_back(std::move(current));
+                current.clear();
+            }
+            chunks.push_back(line.substr(0, cut));
+            line.erase(0, cut);
+        }
+
+        // +1 for the '\n' separator
+        if (!current.empty() && current.size() + 1 + line.size() > kMaxMessageLength)
+        {
+            chunks.push_back(std::move(current));
+            current.clear();
+        }
+        if (!current.empty())
+        {
+            current += '\n';
+        }
+        current += line;
+    }
+
+    if (!current.empty())
+    {
+        chunks.push_back(std::move(current));
+    }
+    return chunks;
+}
+
+// Parameters are taken by value: the coroutine outlives process().
+dpp::job sendChunks(dpp::cluster* bot, dpp::snowflake channelId, std::vector<std::string> chunks)
+{
+    for (const std::string& chunk : chunks)
+    {
+        dpp::message msg(channelId, chunk);
+        // Never ping anyone: avoid notifications on @everyone, @user, @role
+        msg.set_allowed_mentions(false, false, false, false);
+
+        dpp::confirmation_callback_t cb = co_await bot->co_message_create(msg);
+        if (cb.is_error())
+        {
+            std::cerr << "Failed to send catch up to channel " << channelId << ": " << cb.get_error().message << "\n";
+            co_return;
+        }
+    }
 }
 
 dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::snowflake channelId, dpp::snowflake beforeId)

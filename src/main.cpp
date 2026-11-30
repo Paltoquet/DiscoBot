@@ -133,6 +133,11 @@ int main() {
     });
 
     bot.on_message_create([&](const dpp::message_create_t& event) {
+        // Ignore bots, including ourselves: avoid recursion
+        if (event.msg.author.is_bot())
+        {
+            return;
+        }
         // catch up command
         if (event.msg.content.find("catchup") != std::string::npos)
         {

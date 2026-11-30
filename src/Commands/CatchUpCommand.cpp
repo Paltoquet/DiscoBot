@@ -4,6 +4,8 @@
 #include "LLM/LLMEngine.hpp"
 #include "Discord/Utility.hpp"
 
+#include <chrono>
+#include <format>
 #include <iostream>
 #include <latch>
 
@@ -61,6 +63,26 @@ void CatchUpCommand::process(LLMEngine* engine)
 
     // append all the content to the channel json file
     serverPtr->appendChannelMessages(channelPtr, results);
+
+    // Post the catch up in the channel it was requested from
+    std::vector<std::string> lines;
+    lines.reserve(results.size() + 1);
+    if (results.empty())
+    {
+        lines.push_back("Nothing new since the last catch up.");
+    }
+    else
+    {
+        lines.push_back(std::format("**Catch up: {} new message(s)**", results.size()));
+        for (const dpp::message& msg : results)
+        {
+            auto utc_sec = std::chrono::floor<std::chrono::seconds>(
+                std::chrono::system_clock::from_time_t(msg.sent));
+            const std::string& author = msg.author.global_name.empty() ? msg.author.username : msg.author.global_name;
+            lines.push_back(std::format("`{:%Y-%m-%d %H:%M}` **{}**: {}", utc_sec, author, msg.content));
+        }
+    }
+    sendChunks(engine->bot(), m_channelId, splitForDiscord(lines));
 
 #ifdef _DEBUG
     std::cout << "catch up content:" << std::endl;
