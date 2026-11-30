@@ -5,24 +5,49 @@
 
 #include <iostream>
 
+extern std::mutex gServerListLock;
+
 // ---------------------- Commands ----------------------
 
-InitServerCommand::InitServerCommand(Server* server) :
+InitServerCommand::InitServerCommand(const dpp::guild& server) :
 	ICommand(INIT_SERVER),
-	m_server(server)
+	m_serverDesc(server)
 {
 }
 
 void InitServerCommand::process(LLMEngine* engine)
 {
-	if (!m_server) {
+	gServerListLock.lock();
+
+	// safety check if 2 InitServerCommand have been added at the same time
+	Server* candidateServer = findServer(m_serverDesc.id);
+	Server* createdServer = nullptr;
+	if (candidateServer)
+	{
+		gServerListLock.unlock();
 		return;
 	}
+	else
+	{
+		createdServer = createServer(m_serverDesc);
+	}
+	gServerListLock.unlock();
+
+	if (createdServer)
+	{
+		createdServer->print();
+	}
+	else
+	{
+		std::cerr << "Failed to create server " << m_serverDesc.name << "\n";
+		return;
+	}
+
 	// Fetches the message history of every channel
-	m_server->downloadChatLogs(engine->bot());
+	createdServer->downloadChatLogs(engine->bot());
 	// save the description
-	m_server->saveDescriptionToDisk();
+	createdServer->saveDescriptionToDisk();
 	// reload all the channels
-	m_server->loadFromDisk();
+	createdServer->loadFromDisk();
 	// TODO: feed the history to the model / restore the KV cache.
 }

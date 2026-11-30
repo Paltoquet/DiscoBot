@@ -30,9 +30,10 @@ public:
 
 public:
 	// Thread safe, can be called from any DPP callback.
-	void requestInitServer(Server* server);
+	void requestInitServer(const dpp::guild& server);
 	void requestResponse(const dpp::slashcommand_t& event, std::string prompt);
-	void requestCatchUp(Server* server, dpp::snowflake channel_id);
+	void requestCatchUp(dpp::snowflake guildId, dpp::snowflake channelId);
+	void requestWipeServer(dpp::snowflake guildId);
 
 public:
 	dpp::cluster* bot() { return m_bot; }

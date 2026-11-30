@@ -9,9 +9,9 @@
 
 // ---------------------- Commands ----------------------
 
-CatchUpCommand::CatchUpCommand(Server* server, dpp::snowflake channelId) :
+CatchUpCommand::CatchUpCommand(dpp::snowflake guildId, dpp::snowflake channelId) :
 	ICommand(CATCH_UP),
-	m_server(server),
+	m_guildId(guildId),
 	m_channelId(channelId)
 {
 
@@ -19,15 +19,18 @@ CatchUpCommand::CatchUpCommand(Server* server, dpp::snowflake channelId) :
 
 void CatchUpCommand::process(LLMEngine* engine)
 {
-	if (!m_server) {
+	Server* serverPtr = findServer(m_guildId);
+
+	if (!serverPtr) {
+		std::cerr << "Unknown server id: " << m_guildId << " in CatchUpCommand" << std::endl;
 		return;
 	}
 
 	Channel* channelPtr = nullptr;
-	for (uint32_t i = 0; i < m_server->channels.size(); i++)
+	for (uint32_t i = 0; i < serverPtr->channels.size(); i++)
 	{
-		if (m_server->channels[i].id == m_channelId) {
-			channelPtr = &m_server->channels[i];
+		if (serverPtr->channels[i].id == m_channelId) {
+			channelPtr = &serverPtr->channels[i];
 		}
 	}
 
@@ -57,7 +60,7 @@ void CatchUpCommand::process(LLMEngine* engine)
 	done.wait();
 
 	// append all the content to the channel json file
-	m_server->appendChannelMessages(channelPtr, results);
+	serverPtr->appendChannelMessages(channelPtr, results);
 
 #ifdef _DEBUG
 	std::cout << "catch up content:" << std::endl;

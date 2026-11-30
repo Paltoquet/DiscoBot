@@ -3,6 +3,7 @@
 
 #include "Commands/InitServerCommand.hpp"
 #include "Commands/CatchUpCommand.hpp"
+#include "Commands/WipeServerCommand.hpp"
 
 #include <iostream>
 
@@ -36,7 +37,7 @@ void LLMEngine::push(std::unique_ptr<ICommand> command)
 	m_wakeUpCv.notify_one();
 }
 
-void LLMEngine::requestInitServer(Server* server)
+void LLMEngine::requestInitServer(const dpp::guild& server)
 {
 	push(std::make_unique<InitServerCommand>(server));
 }
@@ -46,9 +47,14 @@ void LLMEngine::requestResponse(const dpp::slashcommand_t& event, std::string pr
 	// push(std::make_unique<QuestionCommand>(event, std::move(prompt)));
 }
 
-void LLMEngine::requestCatchUp(Server* server, dpp::snowflake channel_id)
+void LLMEngine::requestCatchUp(dpp::snowflake guildId, dpp::snowflake channelId)
 {
-	push(std::make_unique<CatchUpCommand>(server, channel_id));
+	push(std::make_unique<CatchUpCommand>(guildId, channelId));
+}
+
+void LLMEngine::requestWipeServer(dpp::snowflake guildId)
+{
+	push(std::make_unique<WipeServerCommand>(guildId));
 }
 
 void LLMEngine::stop()

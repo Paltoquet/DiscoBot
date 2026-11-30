@@ -18,12 +18,12 @@ class LLMEngine;
 class CatchUpCommand : public ICommand
 {
 public:
-	explicit CatchUpCommand(Server* server, dpp::snowflake channelId);
+	explicit CatchUpCommand(dpp::snowflake guildId, dpp::snowflake channelId);
 
 public:
 	void process(LLMEngine* engine) override;
 
 private:
-	Server* m_server;
+	dpp::snowflake m_guildId;
 	dpp::snowflake m_channelId;
 };

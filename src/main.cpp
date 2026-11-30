@@ -21,10 +21,10 @@
 #include "Discord/Server.hpp"
 #include "LLM/LLMEngine.hpp"
 
-// callbacks are ran inside a threadpool, need to sync access
-std::mutex gServerListLock;
 std::unique_ptr<LLMEngine> gLLMEngine;
 std::string gBotName = "@CCPBot";
+
+extern std::mutex gServerListLock;
 
 std::string getEnv(const char* name) {
 #ifdef _WIN32
@@ -59,15 +59,18 @@ int main() {
     }
     const std::string guild_id = getEnv("DISCO_GUILD_ID");
 
-    // Slash commands don't need privileged intents.
+    // we need i_message_content to retrieve messages
     dpp::cluster bot(token, dpp::i_default_intents | dpp::i_message_content);
-
     bot.on_log(dpp::utility::cout_logger());
 
     // Start LLM engine before the bots
     gLLMEngine = std::make_unique<LLMEngine>(&bot);
     gLLMEngine->initialize();
 
+    // Init cached servers in data folder
+    loadDiskServers();
+
+    // Add discord callbacks
     bot.on_slashcommand([&bot](const dpp::slashcommand_t& event) {
         const std::string name = event.command.get_command_name();
 
@@ -99,28 +102,41 @@ int main() {
 
     // Fired on connect to server
     bot.on_guild_create([](const dpp::guild_create_t& event) {
-        std::lock_guard<std::mutex> lock(gServerListLock);
-        Server* serverPtr = findOrCreateServer(event.created);
-        if (serverPtr)
+        std::lock_guard lock(gServerListLock);
+        if (event.created.is_unavailable()) 
+            return;
+
+        Server* candidateServer = findServer(event.created.id);
+        if (candidateServer)
         {
-            serverPtr->print();
-            gLLMEngine->requestInitServer(serverPtr);
+            Server freshServer = Server(event.created);
+            if (*candidateServer == freshServer)
+            // if (false)
+            {
+                // Found existing cached server, nothing to be done
+                return;
+            }
+            else
+            {
+                gLLMEngine->requestWipeServer(event.created.id);
+            }
         }
+        // If new server, request creation
+        gLLMEngine->requestInitServer(event.created);
     });
 
     bot.on_guild_delete([](const dpp::guild_delete_t& event) {
-        std::lock_guard<std::mutex> lock(gServerListLock);
-        // does nothing for now
-        findAndEraseServer(event.deleted.id);
+        if (!event.deleted.is_unavailable())
+        {
+            gLLMEngine->requestWipeServer(event.deleted.id);
+        }
     });
 
     bot.on_message_create([&](const dpp::message_create_t& event) {
-
         // catch up command
         if (event.msg.content.find("catchup") != std::string::npos)
         {
-            Server* serverPtr = findServer(event.msg.guild_id);
-            gLLMEngine->requestCatchUp(serverPtr, event.msg.channel_id);
+            gLLMEngine->requestCatchUp(event.msg.guild_id, event.msg.channel_id);
         }
     });
 

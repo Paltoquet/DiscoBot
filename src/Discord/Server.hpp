@@ -7,9 +7,9 @@
 
 class Server;
 
-Server* findOrCreateServer(const dpp::guild& guild);
+void loadDiskServers();
+Server* createServer(const dpp::guild& guild);
 Server* findServer(const dpp::snowflake guildId);
-void findAndEraseServer(dpp::snowflake serverId);
 
 struct Channel {
     dpp::snowflake id;
@@ -25,6 +25,13 @@ struct Channel {
 
     // Message processing
     time_t lastMessageSent = 0;
+
+    // Compares what the server description stores (see channelToJson).
+    // sortingPriority is skipped: Discord's position on one side, the saved index on the other.
+    bool operator==(const Channel& other) const
+    {
+        return id == other.id && name == other.name && type == other.type && parentId == other.parentId;
+    }
 };
 
 class Server {
@@ -32,6 +39,9 @@ class Server {
 public:
     Server(const dpp::guild& guild);
     Server(const std::filesystem::path& disc);
+
+    // Same id, name and set of channels, whatever their order (C++20 generates operator!=)
+    bool operator==(const Server& other) const;
 
 public:
     void downloadChatLogs(dpp::cluster* bot);

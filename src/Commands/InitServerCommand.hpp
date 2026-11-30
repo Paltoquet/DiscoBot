@@ -18,11 +18,11 @@ class LLMEngine;
 class InitServerCommand : public ICommand
 {
 public:
-	explicit InitServerCommand(Server* server);
+    explicit InitServerCommand(const dpp::guild& server);
 
 public:
-	void process(LLMEngine* engine) override;
+    void process(LLMEngine* engine) override;
 
 private:
-	Server* m_server;
+    dpp::guild m_serverDesc;
 };

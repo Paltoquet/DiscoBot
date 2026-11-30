@@ -13,6 +13,7 @@
 
 #include <json.hpp>
 
+std::mutex gServerListLock;
 std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 
 // Should be C:\Users\Silferinor\Projects\DiscoBot\data
@@ -20,7 +21,7 @@ std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 #define SERVER_DATA_DIR "./data"
 #endif
 
-const std::filesystem::path dataFolder = std::filesystem::path(SERVER_DATA_DIR);
+extern const std::filesystem::path dataFolder = std::filesystem::path(SERVER_DATA_DIR);
 
 // ---------------------- Utilities ----------------------
 const char* channelTypeName(dpp::channel_type type) {
@@ -97,17 +98,44 @@ static void writeMessageLines(std::ofstream& out, const std::vector<dpp::message
     }
 }
 
-Server* findOrCreateServer(const dpp::guild& guild)
+// ---------------------- Servers lookup ----------------------
+void loadDiskServers()
 {
-    auto serverIt = gServers.find(guild.id);
-    if (serverIt == gServers.end())
+    // Layout: data/<server name>/<server name>.json (see makeServerDescriptionPath)
+    std::error_code dirEc;
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(dataFolder, dirEc))
     {
-        std::unique_ptr<Server> server = std::make_unique<Server>(guild);
+        std::error_code ec;
+        if (!entry.is_directory(ec))
+        {
+            continue;
+        }
+
+        std::filesystem::path descriptionPath = entry.path() / entry.path().filename();
+        descriptionPath += ".json";
+        if (!std::filesystem::exists(descriptionPath, ec))
+        {
+            continue;
+        }
+
+        std::unique_ptr<Server> server = std::make_unique<Server>(descriptionPath);
         dpp::snowflake serverId = server->id;
         gServers[serverId] = std::move(server);
-        return gServers[serverId].get();
     }
-    return serverIt->second.get();
+
+    if (dirEc)
+    {
+        std::cerr << "Failed to read " << dataFolder << ": " << dirEc.message() << "\n";
+    }
+}
+
+Server* createServer(const dpp::guild& guild)
+{
+    assert(gServers.find(guild.id) == gServers.end());
+    std::unique_ptr<Server> server = std::make_unique<Server>(guild);
+    dpp::snowflake serverId = server->id;
+    gServers[serverId] = std::move(server);
+    return gServers[serverId].get();
 }
 
 Server* findServer(const dpp::snowflake guildId)
@@ -118,13 +146,6 @@ Server* findServer(const dpp::snowflake guildId)
         return nullptr;
     }
     return serverIt->second.get();
-}
-
-void findAndEraseServer(dpp::snowflake serverId)
-{
-    // Do nothing for now, not a goal
-    // gServers.erase(event.deleted.id);
-    // delete all files in filesystem
 }
 
 // ---------------------- Helpers ----------------------
@@ -176,6 +197,32 @@ Server::Server(const std::filesystem::path& disc)
     loadFromDisk();
 }
 
+bool Server::operator==(const Server& other) const
+{
+    if (id != other.id || name != other.name || channels.size() != other.channels.size())
+    {
+        return false;
+    }
+
+    for (const Channel& current : channels)
+    {
+        bool foundChannel = false;
+        for (const Channel& other : other.channels)
+        {
+            if (current == other)
+            {
+                foundChannel = true;
+                break;
+            }
+        }
+
+        if (!foundChannel)
+        {
+            return false;
+        }
+    }
+    return true;
+}
 
 // ---------------------- Public methods ----------------------
 
