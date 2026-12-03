@@ -49,5 +49,7 @@ void InitServerCommand::process(LLMEngine* engine)
     createdServer->saveDescriptionToDisk();
     // reload all the channels
     createdServer->loadFromDisk();
+
     // TODO: feed the history to the model / restore the KV cache.
+    engine->registerLLMServer(createdServer);
 }

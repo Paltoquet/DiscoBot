@@ -6,8 +6,9 @@
 #include <vector>
 
 class Server;
+class llama_context;
 
-void loadDiskServers();
+void loadServersFromDisk();
 Server* createServer(const dpp::guild& guild);
 Server* findServer(const dpp::snowflake guildId);
 
@@ -62,4 +63,7 @@ public:
 
     // serialized description, used to check for new channels
     std::filesystem::path descriptionPath;
+
+    // LLM model
+    llama_context* m_llmContext;
 };

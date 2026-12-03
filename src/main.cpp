@@ -52,11 +52,20 @@ std::vector<dpp::slashcommand> buildCommands(dpp::snowflake app_id) {
 }
 
 int main() {
+    // https://dpp.dev/creating-a-bot-application.html
     const std::string token = getEnv("DISCO_BOT_TOKEN");
+    // "C:\PathTo\Qwen\Qwen3.8-27B-FP8\Qwen3.8-27B-Q8_0.gguf"
+    const std::string modelPath = getEnv("DISCO_BOT_LLM");
     if (token.empty()) {
         std::cerr << "Please set the DISCO_BOT_TOKEN environment variable to your bot token.\n";
         return 1;
     }
+    if (modelPath.empty())
+    {
+        std::cerr << "Please set the DISCO_BOT_LLM environment variable to your .gguf model.\n";
+        return 1;
+    }
+
     const std::string guild_id = getEnv("DISCO_GUILD_ID");
 
     // we need i_message_content to retrieve messages
@@ -64,11 +73,15 @@ int main() {
     bot.on_log(dpp::utility::cout_logger());
 
     // Start LLM engine before the bots
-    gLLMEngine = std::make_unique<LLMEngine>(&bot);
-    gLLMEngine->initialize();
+    gLLMEngine = std::make_unique<LLMEngine>(&bot, modelPath);
+    if (!gLLMEngine->initialize())
+    {
+        std::cerr << "Failed initializing LLM Engine...\n";
+        return 0;
+    }
 
     // Init cached servers in data folder
-    loadDiskServers();
+    loadServersFromDisk();
 
     // Add discord callbacks
     bot.on_slashcommand([&bot](const dpp::slashcommand_t& event) {
@@ -148,9 +161,10 @@ int main() {
     // Connect in the background (DPP threads), then use the main thread as the
     // LLM thread: run() blocks until gLLMEngine->stop() is called.
     bot.start(dpp::st_return);
-    gLLMEngine->run();
+    gLLMEngine->runEventLoop();
 
     bot.shutdown();
+    gLLMEngine->exit();
     gLLMEngine.reset();
     return 0;
 }

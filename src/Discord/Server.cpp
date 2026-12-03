@@ -14,7 +14,7 @@
 #include <json.hpp>
 
 std::mutex gServerListLock;
-std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
+std::unordered_map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 
 // Should be C:\Users\Silferinor\Projects\DiscoBot\data
 #ifndef SERVER_DATA_DIR
@@ -99,7 +99,7 @@ static void writeMessageLines(std::ofstream& out, const std::vector<dpp::message
 }
 
 // ---------------------- Servers lookup ----------------------
-void loadDiskServers()
+void loadServersFromDisk()
 {
     // Layout: data/<server name>/<server name>.json (see makeServerDescriptionPath)
     std::error_code dirEc;
@@ -172,7 +172,8 @@ std::filesystem::path makeLLMCachePath(const std::string& serverName, const std:
 }
 
 // ---------------------- Server ----------------------
-Server::Server(const dpp::guild& guild)
+Server::Server(const dpp::guild& guild):
+    m_llmContext(nullptr)
 {
     this->id = guild.id;
     this->name = guild.name;

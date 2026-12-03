@@ -14,19 +14,24 @@
 
 class ICommand;
 
+struct llama_vocab;
+struct llama_model;
+
 // ---------------------- LLMEngine ----------------------
 class LLMEngine
 {
 public:
-    explicit LLMEngine(dpp::cluster* bot);
+    explicit LLMEngine(dpp::cluster* bot, std::filesystem::path llmPath);
     ~LLMEngine();
 
 public:
-    void initialize();
+    bool initialize();
     // Blocks the calling thread, processing queued commands until stop() is called.
-    void run();
+    void runEventLoop();
     // Thread safe; run() returns once the command currently processed is done.
-    void stop();
+    void stopEventLoop();
+    // destroy and free llm context
+    void exit();
 
 public:
     // Thread safe, can be called from any DPP callback.
@@ -35,6 +40,9 @@ public:
     void requestCatchUp(dpp::snowflake guildId, dpp::snowflake channelId);
     void requestWipeServer(dpp::snowflake guildId);
 
+    // Chatbot session
+    void registerLLMServer(Server* server);
+
 public:
     dpp::cluster* bot() { return m_bot; }
 
@@ -42,7 +50,18 @@ private:
     void push(std::unique_ptr<ICommand> command);
 
 private:
+    // Init
     dpp::cluster* m_bot;
+    std::filesystem::path m_llmPath;
+
+    // Model
+    llama_model* m_model;
+    llama_sampler* m_sampler;
+    const llama_vocab* m_vocab;
+    // Session
+    std::unordered_map<dpp::snowflake, llama_context*> m_serverContext;
+
+    // Event loop
     std::queue<std::unique_ptr<ICommand>> m_cmdQueue;
     std::mutex m_queueLock;
     std::condition_variable m_wakeUpCv;
