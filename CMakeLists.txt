@@ -34,6 +34,28 @@ target_include_directories(DiscoBot PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_include_directories(DiscoBot PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/json)
 target_link_libraries(DiscoBot PRIVATE dpp)
 
+# ---- llamacpp
+# I prefer to build the static lib separatly, let user decide which backend they want to use and build config.
+# cmake -B build-static -DGGML_VULKAN=ON -DLLAMA_BUILD_TESTS=OFF -DBUILD_SHARED_LIBS=OFF
+# cmake --build build-static --config Release --target llama
+# then move the include and static lib to Thirdparty, dont forget $<CONFIG>
+set(LLAMACPP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/ThirdParty/llamacpp")
+
+target_include_directories(DiscoBot PRIVATE
+    "${LLAMACPP_DIR}/include"
+    "${LLAMACPP_DIR}/ggml/include")
+
+target_link_libraries(DiscoBot PRIVATE
+    "${LLAMACPP_DIR}/lib/$<CONFIG>/llama.lib"
+    "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml.lib"
+    "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml-cpu.lib"
+    "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml-vulkan.lib"
+    "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml-base.lib")
+
+# The static Vulkan backend needs vulkan-1.lib from the Vulkan SDK
+find_package(Vulkan REQUIRED)
+target_link_libraries(DiscoBot PRIVATE Vulkan::Vulkan)
+
 # ---- Macros
 set(DISCORD_DATA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/data" CACHE PATH "Default data directory")
 target_compile_definitions(DiscoBot PRIVATE

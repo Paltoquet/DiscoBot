@@ -1,6 +1,8 @@
 
 #include "LLMEngine.hpp"
 
+#include "llama.h"
+
 #include "Commands/InitServerCommand.hpp"
 #include "Commands/CatchUpCommand.hpp"
 #include "Commands/WipeServerCommand.hpp"
@@ -25,6 +27,7 @@ LLMEngine::~LLMEngine()
 void LLMEngine::initialize()
 {
     // load model
+
 }
 
 void LLMEngine::push(std::unique_ptr<ICommand> command)
