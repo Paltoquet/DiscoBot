@@ -1,6 +1,7 @@
 
 #include "Server.hpp"
 #include "Utility.hpp"
+#include "LLM/LLMEngine.hpp"
 
 #include <memory>
 #include <filesystem>
@@ -99,7 +100,7 @@ static void writeMessageLines(std::ofstream& out, const std::vector<dpp::message
 }
 
 // ---------------------- Servers lookup ----------------------
-void loadServersFromDisk()
+void loadServersFromDisk(LLMEngine* engine)
 {
     // Layout: data/<server name>/<server name>.json (see makeServerDescriptionPath)
     std::error_code dirEc;
@@ -121,6 +122,8 @@ void loadServersFromDisk()
         std::unique_ptr<Server> server = std::make_unique<Server>(descriptionPath);
         dpp::snowflake serverId = server->id;
         gServers[serverId] = std::move(server);
+
+        engine->registerLLMServer(gServers[serverId].get());
     }
 
     if (dirEc)
@@ -173,7 +176,9 @@ std::filesystem::path makeLLMCachePath(const std::string& serverName, const std:
 
 // ---------------------- Server ----------------------
 Server::Server(const dpp::guild& guild):
-    m_llmContext(nullptr)
+    m_llmContext(nullptr),
+    m_activeKVChannel(nullptr),
+    m_llmCacheDirty(false)
 {
     this->id = guild.id;
     this->name = guild.name;

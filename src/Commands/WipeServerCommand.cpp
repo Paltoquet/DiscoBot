@@ -6,7 +6,7 @@
 #include <iostream>
 
 extern std::mutex gServerListLock;
-extern std::map<dpp::snowflake, std::unique_ptr<Server>> gServers;
+extern std::unordered_map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 extern const std::filesystem::path dataFolder;
 
 // ---------------------- Commands ----------------------

@@ -42,12 +42,21 @@ public:
 
     // Chatbot session
     void registerLLMServer(Server* server);
+    // Saves the current channel's cache and loads the given channel's, when they differ
+    void switchLLMChannel(Server* server, Channel* channel);
 
 public:
     dpp::cluster* bot() { return m_bot; }
 
 private:
     void push(std::unique_ptr<ICommand> command);
+
+    // LLM cache
+    std::vector<llama_token> tokenize(const std::string& text) const;
+    std::vector<llama_token> tokenizeChannelLog(const Channel& channel, size_t maxTokens) const;
+    bool decodeTokens(llama_context* ctx, const llama_token* tokens, size_t count);
+    void loadChannelCache(Server* server, Channel* channel);
+    void saveChannelCache(llama_context* ctx, Channel* channel, const std::vector<llama_token>& tokens);
 
 private:
     // Init

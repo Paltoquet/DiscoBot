@@ -5,10 +5,12 @@
 #include <string>
 #include <vector>
 
-class Server;
-class llama_context;
+#include "llama.h"
 
-void loadServersFromDisk();
+class Server;
+class LLMEngine;
+
+void loadServersFromDisk(LLMEngine* engine);
 Server* createServer(const dpp::guild& guild);
 Server* findServer(const dpp::snowflake guildId);
 
@@ -66,4 +68,10 @@ public:
 
     // LLM model
     llama_context* m_llmContext;
+    // stores which channel currently fill the KV cache, can be null
+    Channel* m_activeKVChannel;
+    // current loaded tokens for the active channel
+    std::vector<llama_token> m_llmTokens;
+    // True when the context holds tokens that the channel's .kv cache file doesn't have yet
+    bool m_llmCacheDirty = false;
 };

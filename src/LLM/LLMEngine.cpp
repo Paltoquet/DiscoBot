@@ -7,8 +7,24 @@
 #include "Commands/CatchUpCommand.hpp"
 #include "Commands/WipeServerCommand.hpp"
 
+#include <algorithm>
+#include <format>
+#include <fstream>
 #include <iostream>
 
+#include <json.hpp>
+
+const uint32_t gContextWindowSize = 32768;
+// When the KV cache is full, llamacpp can't process token anymore, we need to make some room.
+// Dropping 25% should be sufficient.
+const float gTokenPercentageToDropWhenFull = 0.25f;
+
+// llama.cpp takes char paths as UTF-8; channel names often have accents or emoji
+static std::string utf8String(const std::filesystem::path& path)
+{
+    std::u8string s = path.u8string();
+    return std::string(s.begin(), s.end());
+}
 
 // ---------------------- Constructor ----------------------
 
@@ -56,32 +72,183 @@ bool LLMEngine::initialize()
 
 void LLMEngine::registerLLMServer(Server* server)
 {
-    const uint32_t contextWindow = 32768;
     llama_context_params ctx_params = llama_context_default_params();
     // context window size, maximum number of tokens the context can hold at once
     // n_ctx     KV per server   Messages, roughly      Full re - read at ~300 tok / s
     // 32k         ~2.1 GiB           700–1,500                  ~2 min
-    ctx_params.n_ctx = contextWindow;
+    ctx_params.n_ctx = gContextWindowSize;
     // maximum number of token you want to decode at a time
     ctx_params.n_batch = 2048;
     // tokens the GPU actually processes per step
     ctx_params.n_ubatch = 512;
-    // one conversation per context
+    // one conversation per context, switching channel switch cache
     ctx_params.n_seq_max = 1;
 
     // other solution would be to use a single context for all servers and use llama_state_seq_set_data with offet to the server cache data
     // see n_seq_max and llama_seq_id
     server->m_llmContext = llama_init_from_model(m_model, ctx_params);
+    if (!server->m_llmContext) {
+        std::cerr << "Failed to create the llama context for server " << server->name << "\n";
+        return;
+    }
 
-    // load kv cache if existing
-    std::vector<llama_token> cached(contextWindow);
-    size_t nCached = 0;
+    // Fill the cache with the channel that got the latest message.
+    Channel* latestChannel = server->channels.empty() ? nullptr : &server->channels[0];
     for (uint32_t i = 0; i < server->channels.size(); i++)
     {
-        std::vector<llama_token> cached(contextWindow);
-        // Should it be two separate call one for the size the other for the final load
-        // also check if the file exist
-        llama_state_seq_load_file(server->m_llmContext, server->descriptionPath, seqId, cached.data(), cached.size(), &nCached);
+        Channel* candidateChannel = &server->channels[i];
+        if (candidateChannel->lastMessageSent > latestChannel->lastMessageSent)
+        {
+            latestChannel = candidateChannel;
+        }
+    }
+
+    switchLLMChannel(server, latestChannel);
+}
+
+void LLMEngine::switchLLMChannel(Server* server, Channel* channel)
+{
+    if (server->m_activeKVChannel == channel || channel == nullptr) {
+        return;
+    }
+
+    if (server->m_llmCacheDirty) {
+        saveChannelCache(server->m_llmContext, server->m_activeKVChannel, server->m_llmTokens);
+        server->m_llmCacheDirty = false;
+    }
+    loadChannelCache(server, channel);
+    server->m_activeKVChannel = channel;
+}
+
+// ---------------------- LLM cache ----------------------
+
+std::vector<llama_token> LLMEngine::tokenize(const std::string& text) const
+{
+    // parse_special = false: Discord users must not be able to inject control tokens like <|im_start|>
+    const int32_t tokenCount = llama_tokenize(m_vocab, text.data(), int32_t(text.size()), nullptr, 0, false, false);
+    // llama_tokenize return a negative value on error, intended
+    assert(tokenCount <= 0);
+    std::vector<llama_token> tokens(-tokenCount);
+    llama_tokenize(m_vocab, text.data(), int32_t(text.size()), tokens.data(), -tokenCount, false, false);
+    return tokens;
+}
+
+std::vector<llama_token> LLMEngine::tokenizeChannelLog(const Channel& channel, size_t maxTokens) const
+{
+    std::ifstream in(channel.discussionPath, std::ios::binary);
+    if (!in) {
+        std::cerr << "Failed to open " << channel.discussionPath << " for reading\n";
+        return {};
+    }
+
+    // One line per message, oldest first (see messageToJson)
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(in, line);) {
+        nlohmann::json msg = nlohmann::json::parse(line, nullptr, false);
+        if (msg.is_discarded()) {
+            continue;
+        }
+        lines.push_back(std::format("[{}] {}: {}\n",
+            msg.value("dateUTC", std::string()), msg.value("author", std::string()), msg.value("content", std::string())));
+    }
+
+    // read token until limit is reached, newest are always kept -> reverse iterator
+    std::vector<llama_token> tokens;
+    tokens.reserve(maxTokens);
+    for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+        std::vector<llama_token> lineTokens = tokenize(*it);
+        // stop if reached limit
+        if (tokens.size() + lineTokens.size() > maxTokens) {
+            break;
+        }
+        // Newest line first, each reversed; the final reverse restores order
+        tokens.insert(tokens.end(), lineTokens.rbegin(), lineTokens.rend());
+    }
+
+    // put history back from old to newest
+    std::reverse(tokens.begin(), tokens.end());
+    return tokens;
+}
+
+bool LLMEngine::decodeTokens(llama_context* ctx, const llama_token* tokens, size_t count)
+{
+    llama_batch_ext* batch = llama_batch_ext_init(ctx);
+    const size_t chunk = llama_n_batch(ctx);
+    // Continue after what seq 0 already holds (pos_max is -1 when empty)
+    llama_pos pos = llama_memory_seq_pos_max(llama_get_memory(ctx), 0) + 1;
+
+    bool ok = true;
+    for (size_t i = 0; i < count && ok; i += chunk) {
+        llama_batch_ext_clear(batch);
+        const size_t n = std::min(chunk, count - i);
+        for (size_t j = 0; j < n; j++, pos++) {
+            const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[i + j]);
+            llama_batch_ext_set_pos(batch, idx, &pos);
+        }
+        ok = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
+    }
+
+    llama_batch_ext_free(batch);
+    return ok;
+}
+
+void LLMEngine::loadChannelCache(Server* server, Channel* channel)
+{
+    llama_context* ctx = server->m_llmContext;
+    llama_memory_t mem = llama_get_memory(ctx);
+    llama_memory_clear(mem, true);
+
+    // 1. load the existing cache if existing
+    std::error_code ec;
+    if (std::filesystem::exists(channel->kvCachePath, ec)) {
+        const std::string path = utf8String(channel->kvCachePath);
+
+        // First call with no buffer only reads the token count, the second loads the state
+        size_t cachedCount = 0;
+        llama_state_seq_load_file(ctx, path.c_str(), 0, nullptr, 0, &cachedCount);
+
+        if (cachedCount)
+        {
+            std::vector<llama_token> cached(cachedCount);
+            size_t byteread = llama_state_seq_load_file(ctx, path.c_str(), 0, cached.data(), cached.size(), &cachedCount);
+            if (byteread > 0) {
+                std::cout << "KV cache for #" << channel->name << ": " << cachedCount << " tokens loaded from disk" << std::endl;
+                server->m_llmTokens = std::move(cached);
+                server->m_llmCacheDirty = false;
+                return;
+            }
+        }
+
+        // Unreadable file, other model or smaller n_ctx: rebuild from the log
+        std::cerr << "Failed to load " << channel->kvCachePath << ", rebuilding from the history log\n";
+        llama_memory_clear(mem, true);
+    }
+
+    // 2. No usable cache: tokenize the log and decode it.
+    // Keep a quarter of the window free for the prompt and the reply (reasoning included)
+    // const size_t budget = llama_n_ctx(ctx) - llama_n_ctx(ctx) / 4;
+    const size_t maxTokens = gContextWindowSize * (1.0f - gTokenPercentageToDropWhenFull);
+    std::vector<llama_token> tokens = tokenizeChannelLog(*channel, maxTokens);
+
+    if (!decodeTokens(ctx, tokens.data(), tokens.size())) {
+        std::cerr << "Failed to decode the history of channel " << channel->name << "\n";
+        llama_memory_clear(mem, true);
+        server->m_llmTokens.clear();
+        server->m_llmCacheDirty = false;
+        return;
+    }
+
+    std::cout << "KV cache for #" << channel->name << ": " << tokens.size() << " tokens decoded from the log\n";
+    server->m_llmTokens = std::move(tokens);
+    server->m_llmCacheDirty = true;
+}
+
+void LLMEngine::saveChannelCache(llama_context* ctx, Channel* channel, const std::vector<llama_token>& tokens)
+{
+    const std::string path = utf8String(channel->kvCachePath);
+    if (llama_state_seq_save_file(ctx, path.c_str(), 0, tokens.data(), tokens.size()) == 0) {
+        std::cerr << "Failed to save the KV cache to " << channel->kvCachePath << "\n";
+        return;
     }
 }
 

@@ -81,7 +81,7 @@ int main() {
     }
 
     // Init cached servers in data folder
-    loadServersFromDisk();
+    loadServersFromDisk(gLLMEngine.get());
 
     // Add discord callbacks
     bot.on_slashcommand([&bot](const dpp::slashcommand_t& event) {
