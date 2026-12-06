@@ -68,7 +68,13 @@ bool LLMEngine::initialize()
 
     // pick the next token from the score the model outputed
     m_sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
-    llama_sampler_chain_add(m_sampler, llama_sampler_init_temp(0.7f));
+    // how many samples to keep
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_top_k(20));
+    // which samples to keep
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_top_p(0.95f, 1));
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_min_p(0.0f, 1));
+    // temperature
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_temp(1.0f));
     llama_sampler_chain_add(m_sampler, llama_sampler_init_dist(LLAMA_DEFAULT_SEED));
 
     return true;

@@ -55,7 +55,7 @@ void PromptCommand::process(LLMEngine* engine)
     catchUpCommand.process(engine);
 
     // 3. generate answer
-    std::string answer = engine->generateAnswer(serverPtr, channelPtr);
+    std::string answer = engine->generateAnswer(serverPtr, channelPtr, 4000);
 
     // 4. send response to bot
     dpp::cluster* bot = engine->bot();

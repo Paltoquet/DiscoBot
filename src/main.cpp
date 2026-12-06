@@ -19,7 +19,14 @@
 #include <vector>
 
 #include "Discord/Server.hpp"
+#include "Discord/Utility.hpp"
 #include "LLM/LLMEngine.hpp"
+
+// TODO
+// Sample params
+// Memory per channel
+// shudown command
+
 
 std::unique_ptr<LLMEngine> gLLMEngine;
 std::string gBotName = "@CCPBot";
@@ -152,8 +159,11 @@ int main() {
             return;
         }
         // prompt command
-        if (event.msg.content.find(gBotName) != std::string::npos)
+        const bool botTagged = std::ranges::any_of(event.msg.mentions,
+            [&](const auto& mention) { return mention.first.id == bot.me.id; });
+        if (botTagged)
         {
+            replaceMention(event.msg.content, bot.me.id, gBotName);
             gLLMEngine->requestPrompt(event.msg.guild_id, event.msg.channel_id, event.msg.content);
             return;
         }
