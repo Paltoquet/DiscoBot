@@ -151,10 +151,17 @@ int main() {
         {
             return;
         }
+        // prompt command
+        if (event.msg.content.find(gBotName) != std::string::npos)
+        {
+            gLLMEngine->requestPrompt(event.msg.guild_id, event.msg.channel_id, event.msg.content);
+            return;
+        }
         // catch up command
         if (event.msg.content.find("catchup") != std::string::npos)
         {
             gLLMEngine->requestCatchUp(event.msg.guild_id, event.msg.channel_id);
+            return;
         }
     });
 

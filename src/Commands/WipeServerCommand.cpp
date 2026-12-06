@@ -11,7 +11,7 @@ extern const std::filesystem::path dataFolder;
 
 // ---------------------- Commands ----------------------
 
-WipeServerCommand::WipeServerCommand(dpp::snowflake guildId) :
+WipeServerCommand::WipeServerCommand(const dpp::snowflake& guildId) :
     ICommand(WIPE),
     m_guildId(guildId)
 {

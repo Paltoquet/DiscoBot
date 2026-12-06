@@ -13,6 +13,7 @@
 #include "Discord/Server.hpp"
 
 class ICommand;
+class LLMFormat;
 
 struct llama_vocab;
 struct llama_model;
@@ -36,14 +37,19 @@ public:
 public:
     // Thread safe, can be called from any DPP callback.
     void requestInitServer(const dpp::guild& server);
-    void requestResponse(const dpp::slashcommand_t& event, std::string prompt);
-    void requestCatchUp(dpp::snowflake guildId, dpp::snowflake channelId);
-    void requestWipeServer(dpp::snowflake guildId);
+    void requestPrompt(const dpp::snowflake& guildId, dpp::snowflake channelId, const std::string& message);
+    void requestCatchUp(const dpp::snowflake& guildId, dpp::snowflake channelId);
+    void requestWipeServer(const dpp::snowflake& guildId);
 
     // Chatbot session
     void registerLLMServer(Server* server);
+    // return false if there are not enough token space
+    bool processMessages(Server* server, Channel* channel, const std::vector<dpp::message>& messages);
     // Saves the current channel's cache and loads the given channel's, when they differ
     void switchLLMChannel(Server* server, Channel* channel);
+    void resetChannelCacheFromHistory(Server* server, Channel* channel);
+    // Generates the bot's next message in the active channel and keeps it in the KV cache.
+    std::string generateAnswer(Server* server, Channel* channel, uint32_t maxWords = 256);
 
 public:
     dpp::cluster* bot() { return m_bot; }
@@ -52,9 +58,10 @@ private:
     void push(std::unique_ptr<ICommand> command);
 
     // LLM cache
-    std::vector<llama_token> tokenize(const std::string& text) const;
+    std::vector<llama_token> tokenize(const LLMFormat& text) const;
     std::vector<llama_token> tokenizeChannelLog(const Channel& channel, size_t maxTokens) const;
-    bool decodeTokens(llama_context* ctx, const llama_token* tokens, size_t count);
+    // wantLogits: request the logits of the last token, required to sample right after
+    bool decodeTokens(llama_context* ctx, const llama_token* tokens, size_t count, bool wantLogits = false);
     void loadChannelCache(Server* server, Channel* channel);
     void saveChannelCache(llama_context* ctx, Channel* channel, const std::vector<llama_token>& tokens);
 

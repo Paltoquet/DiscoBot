@@ -2,6 +2,8 @@
 #include "CatchUpCommand.hpp"
 
 #include "LLM/LLMEngine.hpp"
+#include "LLM/LLMFormat.hpp"
+
 #include "Discord/Utility.hpp"
 
 #include <chrono>
@@ -11,10 +13,11 @@
 
 // ---------------------- Commands ----------------------
 
-CatchUpCommand::CatchUpCommand(dpp::snowflake guildId, dpp::snowflake channelId) :
+CatchUpCommand::CatchUpCommand(const dpp::snowflake& guildId, const dpp::snowflake& channelId, bool silent) :
     ICommand(CATCH_UP),
     m_guildId(guildId),
-    m_channelId(channelId)
+    m_channelId(channelId),
+    m_silent(silent)
 {
 
 }
@@ -28,6 +31,7 @@ void CatchUpCommand::process(LLMEngine* engine)
         return;
     }
 
+    // 1. first switch active channel if needed
     Channel* channelPtr = nullptr;
     for (uint32_t i = 0; i < serverPtr->channels.size(); i++)
     {
@@ -42,6 +46,12 @@ void CatchUpCommand::process(LLMEngine* engine)
         return;
     }
 
+    if (serverPtr->m_activeKVChannel != channelPtr)
+    {
+        engine->switchLLMChannel(serverPtr, channelPtr);
+    }
+
+    // 2. download all mesages since last time
     std::latch done(1);
     std::vector<dpp::message> results;
 
@@ -56,33 +66,45 @@ void CatchUpCommand::process(LLMEngine* engine)
             done->count_down();
         };
 
-    // add an extra + 1 second to avoid retrieving the lastMessageSent 
+    // add an extra + 1 second to avoid reretrieving the lastMessageSent 
     fetch(engine->bot(), m_channelId, channelPtr->lastMessageSent + 1, &results, &done);
 
     done.wait();
 
-    // append all the content to the channel json file
+    // 3. append all the content to the channel history json file
     serverPtr->appendChannelMessages(channelPtr, results);
 
-    // Post the catch up in the channel it was requested from
-    std::vector<std::string> lines;
-    lines.reserve(results.size() + 1);
-    if (results.empty())
+    // 4. update log history and kv caches
+    bool enoughTokenSpace = engine->processMessages(serverPtr, channelPtr, results);
+    if(!enoughTokenSpace)
     {
-        lines.push_back("Nothing new since the last catch up.");
+        // logs were updated in step 3, reload is safe
+        // reload cut the history if full
+        engine->resetChannelCacheFromHistory(serverPtr, channelPtr);
     }
-    else
+
+    // 5. (optional) Post the catch up in the channel it was requested from
+    if (!m_silent)
     {
-        lines.push_back(std::format("**Catch up: {} new message(s)**", results.size()));
-        for (const dpp::message& msg : results)
+        std::vector<std::string> lines;
+        lines.reserve(results.size() + 1);
+        if (results.empty())
         {
-            auto utc_sec = std::chrono::floor<std::chrono::seconds>(
-                std::chrono::system_clock::from_time_t(msg.sent));
-            const std::string& author = msg.author.global_name.empty() ? msg.author.username : msg.author.global_name;
-            lines.push_back(std::format("`{:%Y-%m-%d %H:%M}` **{}**: {}", utc_sec, author, msg.content));
+            lines.push_back("Nothing new since the last catch up.");
         }
+        else
+        {
+            lines.push_back(std::format("**Catch up: {} new message(s)**", results.size()));
+            for (const dpp::message& msg : results)
+            {
+                auto utc_sec = std::chrono::floor<std::chrono::seconds>(
+                    std::chrono::system_clock::from_time_t(msg.sent));
+                const std::string& author = msg.author.global_name.empty() ? msg.author.username : msg.author.global_name;
+                lines.push_back(std::format("`{:%Y-%m-%d %H:%M}` **{}**: {}", utc_sec, author, msg.content));
+            }
+        }
+        sendChunks(engine->bot(), m_channelId, splitForDiscord(lines));
     }
-    sendChunks(engine->bot(), m_channelId, splitForDiscord(lines));
 
 #ifdef _DEBUG
     std::cout << "catch up content:" << std::endl;

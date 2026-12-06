@@ -1,13 +1,17 @@
 
 #include "LLMEngine.hpp"
+#include "LLMFormat.hpp"
 
 #include "llama.h"
 
 #include "Commands/InitServerCommand.hpp"
 #include "Commands/CatchUpCommand.hpp"
 #include "Commands/WipeServerCommand.hpp"
+#include "Commands/PromptCommand.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <ctime>
 #include <format>
 #include <fstream>
 #include <iostream>
@@ -106,6 +110,33 @@ void LLMEngine::registerLLMServer(Server* server)
     switchLLMChannel(server, latestChannel);
 }
 
+void processPrompt(const std::string& prompt)
+{
+
+}
+
+bool LLMEngine::processMessages(Server* server, Channel* channel, const std::vector<dpp::message>& messages)
+{
+    std::vector<llama_token> tokens;
+    tokens.reserve(messages.size());
+    for (uint32_t i = 0; i < messages.size(); i++)
+    {
+        LLMFormat currentEntry = LLMFormat::fromDiscordMessage(messages.at(i));
+        std::vector<llama_token> currentTokens = tokenize(currentEntry);
+        tokens.insert(tokens.end(), currentTokens.begin(), currentTokens.end());
+    }
+
+    // check if KV cache is big enough
+    if (gContextWindowSize <= (server->m_llmTokens.size() + tokens.size()))
+    {
+        return false;
+    }
+    
+    decodeTokens(server->m_llmContext, tokens.data(), tokens.size());
+    server->m_llmTokens.insert(server->m_llmTokens.end(), tokens.begin(), tokens.end());
+    return true;
+}
+
 void LLMEngine::switchLLMChannel(Server* server, Channel* channel)
 {
     if (server->m_activeKVChannel == channel || channel == nullptr) {
@@ -120,9 +151,95 @@ void LLMEngine::switchLLMChannel(Server* server, Channel* channel)
     server->m_activeKVChannel = channel;
 }
 
+std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t maxWords)
+{
+    llama_context* ctx = server->m_llmContext;
+    // 1. Open the bot's turn with the same "[date] author: " prefix as the history,
+    const dpp::user& me = m_bot->me;
+    const std::string botName = me.global_name.empty() ? me.username : me.global_name;
+    const std::vector<llama_token> headerTokens = tokenize(LLMFormat::answerHeader(botName, std::time(nullptr)));
+    const std::vector<llama_token> endTokens = tokenize(LLMFormat::endOfMessage());
+
+    // Rough budget, ~2 tokens per word. Not enough room: reload the newest part of the history
+    const size_t nCtx = llama_n_ctx(ctx);
+    const size_t budget = headerTokens.size() + size_t(maxWords) * 2 + endTokens.size();
+    if (server->m_llmTokens.size() + budget >= nCtx)
+    {
+        resetChannelCacheFromHistory(server, channel);
+    }
+
+    if (!decodeTokens(ctx, headerTokens.data(), headerTokens.size(), true))
+    {
+        std::cerr << "generateAnswer: failed to decode the answer header\n";
+        return {};
+    }
+    server->m_llmTokens.insert(server->m_llmTokens.end(), headerTokens.begin(), headerTokens.end());
+    server->m_llmCacheDirty = true;
+
+    // 2. Sample token by token, each accepted token is decoded so the next one can be sampled
+    llama_sampler_reset(m_sampler);
+    std::string answer;
+    std::string generatedWord;
+    // allocate enough room for the word
+    generatedWord.resize(64);
+    uint32_t words = 0;
+    bool inWord = false;
+
+    while (server->m_llmTokens.size() + endTokens.size() < nCtx)
+    {
+        // -1 means the last logit entry
+        const llama_token token = llama_sampler_sample(m_sampler, ctx, -1);
+        if (llama_vocab_is_eog(m_vocab, token))
+        {
+            break;
+        }
+
+        // special = false: never render control tokens in a Discord message
+        int32_t n = llama_token_to_piece(m_vocab, token, generatedWord.data(), int32_t(generatedWord.size()), 0, false);
+        // n > 0 buffer was bif enough, < 0 need to be reallocated
+        if (n < 0)
+        {
+            generatedWord.resize(-n);
+            n = llama_token_to_piece(m_vocab, token, generatedWord.data(), int32_t(generatedWord.size()), 0, false);
+        }
+        generatedWord.resize(n);
+
+        // The model started a new "[date] author:" line: it is writing someone else's message
+        const size_t nextLine = (answer + generatedWord).find("\n[");
+        if (nextLine != std::string::npos)
+        {
+            answer.resize(std::min(nextLine, answer.size()));
+            break;
+        }
+
+        // update the kv cache
+        if (!decodeTokens(ctx, &token, 1, true))
+        {
+            std::cerr << "generateAnswer: failed to decode a generated token\n";
+            break;
+        }
+        server->m_llmTokens.push_back(token);
+        answer += generatedWord;
+
+        // reach end
+        if (answer.size() > maxWords)
+        {
+            break;
+        }
+    }
+
+    // 3. Close the current message
+    if (decodeTokens(ctx, endTokens.data(), endTokens.size()))
+    {
+        server->m_llmTokens.insert(server->m_llmTokens.end(), endTokens.begin(), endTokens.end());
+    }
+
+    return answer;
+}
+
 // ---------------------- LLM cache ----------------------
 
-std::vector<llama_token> LLMEngine::tokenize(const std::string& text) const
+std::vector<llama_token> LLMEngine::tokenize(const LLMFormat& text) const
 {
     // parse_special = false: Discord users must not be able to inject control tokens like <|im_start|>
     const int32_t tokenCount = llama_tokenize(m_vocab, text.data(), int32_t(text.size()), nullptr, 0, false, false);
@@ -142,14 +259,16 @@ std::vector<llama_token> LLMEngine::tokenizeChannelLog(const Channel& channel, s
     }
 
     // One line per message, oldest first (see messageToJson)
-    std::vector<std::string> lines;
+    // std::vector<std::string> lines;
+    std::vector<LLMFormat> lines;
     for (std::string line; std::getline(in, line);) {
         nlohmann::json msg = nlohmann::json::parse(line, nullptr, false);
         if (msg.is_discarded()) {
             continue;
         }
-        lines.push_back(std::format("[{}] {}: {}\n",
-            msg.value("dateUTC", std::string()), msg.value("author", std::string()), msg.value("content", std::string())));
+        // lines.push_back(std::format("[{}] {}: {}\n",
+            // msg.value("dateUTC", std::string()), msg.value("author", std::string()), msg.value("content", std::string())));
+        lines.push_back(LLMFormat::fromJSON(msg));
     }
 
     // read token until limit is reached, newest are always kept -> reverse iterator
@@ -170,26 +289,34 @@ std::vector<llama_token> LLMEngine::tokenizeChannelLog(const Channel& channel, s
     return tokens;
 }
 
-bool LLMEngine::decodeTokens(llama_context* ctx, const llama_token* tokens, size_t count)
+bool LLMEngine::decodeTokens(llama_context* ctx, const llama_token* tokens, size_t count, bool wantLogits)
 {
     llama_batch_ext* batch = llama_batch_ext_init(ctx);
+    // how much token can be processed per batch
     const size_t chunk = llama_n_batch(ctx);
-    // Continue after what seq 0 already holds (pos_max is -1 when empty)
+    // return the most recent token index in the loaded sequence, -1 if empty
+    // it's an index so adding +1 for the new one.
     llama_pos pos = llama_memory_seq_pos_max(llama_get_memory(ctx), 0) + 1;
 
-    bool ok = true;
-    for (size_t i = 0; i < count && ok; i += chunk) {
+    bool successfull = true;
+    for (size_t i = 0; i < count && successfull; i += chunk) {
         llama_batch_ext_clear(batch);
         const size_t n = std::min(chunk, count - i);
         for (size_t j = 0; j < n; j++, pos++) {
             const int32_t idx = llama_batch_ext_add_token(batch, 0, tokens[i + j]);
+            // setting the pos for every token, this is the standard way to support M-RoPE (Multimodal Rotary Position Embedding) model
+            // those models can take token of arbitrary dimensions, the position is no longuer a contiguous auto increment index
             llama_batch_ext_set_pos(batch, idx, &pos);
+            if (wantLogits && i + j == count - 1)
+            {
+                llama_batch_ext_set_output_logits(batch, idx, true);
+            }
         }
-        ok = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
+        successfull = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch) == 0;
     }
 
     llama_batch_ext_free(batch);
-    return ok;
+    return successfull;
 }
 
 void LLMEngine::loadChannelCache(Server* server, Channel* channel)
@@ -224,7 +351,17 @@ void LLMEngine::loadChannelCache(Server* server, Channel* channel)
         llama_memory_clear(mem, true);
     }
 
-    // 2. No usable cache: tokenize the log and decode it.
+    // 2. No usable cache: tokenize the history log and decode it.
+    resetChannelCacheFromHistory(server, channel);
+}
+
+void LLMEngine::resetChannelCacheFromHistory(Server* server, Channel* channel)
+{
+    llama_context* ctx = server->m_llmContext;
+    // decodeTokens appends after the last position: start from an empty cache, it may be full
+    llama_memory_clear(llama_get_memory(ctx), true);
+    server->m_llmTokens.clear();
+
     // Keep a quarter of the window free for the prompt and the reply (reasoning included)
     // const size_t budget = llama_n_ctx(ctx) - llama_n_ctx(ctx) / 4;
     const size_t maxTokens = gContextWindowSize * (1.0f - gTokenPercentageToDropWhenFull);
@@ -232,6 +369,7 @@ void LLMEngine::loadChannelCache(Server* server, Channel* channel)
 
     if (!decodeTokens(ctx, tokens.data(), tokens.size())) {
         std::cerr << "Failed to decode the history of channel " << channel->name << "\n";
+        llama_memory_t mem = llama_get_memory(ctx);
         llama_memory_clear(mem, true);
         server->m_llmTokens.clear();
         server->m_llmCacheDirty = false;
@@ -277,17 +415,17 @@ void LLMEngine::requestInitServer(const dpp::guild& server)
     push(std::make_unique<InitServerCommand>(server));
 }
 
-void LLMEngine::requestResponse(const dpp::slashcommand_t& event, std::string prompt)
+void LLMEngine::requestPrompt(const dpp::snowflake& guildId, dpp::snowflake channelId, const std::string& message)
 {
-    // push(std::make_unique<QuestionCommand>(event, std::move(prompt)));
+    push(std::make_unique<PromptCommand>(guildId, channelId, message));
 }
 
-void LLMEngine::requestCatchUp(dpp::snowflake guildId, dpp::snowflake channelId)
+void LLMEngine::requestCatchUp(const dpp::snowflake& guildId, dpp::snowflake channelId)
 {
     push(std::make_unique<CatchUpCommand>(guildId, channelId));
 }
 
-void LLMEngine::requestWipeServer(dpp::snowflake guildId)
+void LLMEngine::requestWipeServer(const dpp::snowflake& guildId)
 {
     push(std::make_unique<WipeServerCommand>(guildId));
 }

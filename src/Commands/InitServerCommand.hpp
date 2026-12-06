@@ -2,14 +2,6 @@
 
 #include <dpp/dpp.h>
 
-#include <atomic>
-#include <condition_variable>
-#include <memory>
-#include <mutex>
-#include <queue>
-#include <string>
-#include <vector>
-
 #include "Discord/Server.hpp"
 #include "ICommand.hpp"
 
