@@ -174,6 +174,11 @@ std::filesystem::path makeLLMCachePath(const std::string& serverName, const std:
     return dataFolder / utf8Path(serverName) / "channel" / utf8Path(channelName + ".kv");
 }
 
+std::filesystem::path makeMemoryPath(const std::string& serverName, const std::string& channelName)
+{
+    return dataFolder / utf8Path(serverName) / "channel" / utf8Path(channelName + ".md");
+}
+
 // ---------------------- Server ----------------------
 Server::Server(const dpp::guild& guild):
     m_llmContext(nullptr),
@@ -189,7 +194,8 @@ Server::Server(const dpp::guild& guild):
         if (const dpp::channel* c = dpp::find_channel(channel_id)) {
             std::filesystem::path conversationPath = makeChannelLogPath(guild.name, c->name);
             std::filesystem::path kvCachePath = makeLLMCachePath(guild.name, c->name);
-            this->channels.emplace_back(c->id, c->name, c->get_type(), c->parent_id, c->position, conversationPath, kvCachePath);
+            std::filesystem::path memoryPath = makeMemoryPath(guild.name, c->name);
+            this->channels.emplace_back(c->id, c->name, c->get_type(), c->parent_id, c->position, conversationPath, kvCachePath, memoryPath);
         }
     }
 

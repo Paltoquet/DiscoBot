@@ -20,6 +20,8 @@ public:
     static LLMFormat fromDiscordMessage(const dpp::message& msg);
     // "[date] author: " without content, opens the bot's turn before generation
     static LLMFormat answerHeader(const std::string& author, std::time_t sent);
+    // "# Memory of #channel" block decoded before the history, closed by a "---" separator
+    static LLMFormat fromMemory(const std::string& channelName, const std::string& memory);
     // terminates a message line, every history entry ends with it
     static LLMFormat endOfMessage();
 

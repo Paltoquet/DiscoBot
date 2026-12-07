@@ -25,6 +25,7 @@ struct Channel {
     // LLM cache and logs
     std::filesystem::path discussionPath;
     std::filesystem::path kvCachePath;
+    std::filesystem::path memoryPath;
 
     // Message processing
     time_t lastMessageSent = 0;

@@ -48,6 +48,8 @@ public:
     // Saves the current channel's cache and loads the given channel's, when they differ
     void switchLLMChannel(Server* server, Channel* channel);
     void resetChannelCacheFromHistory(Server* server, Channel* channel);
+    // Tokens of the channel's memory.md block, the prefix of its KV cache.
+    std::vector<llama_token> loadMemoryTokens(Server* server, Channel* channel);
     // Generates the bot's next message in the active channel and keeps it in the KV cache.
     std::string generateAnswer(Server* server, Channel* channel, uint32_t maxWords = 256);
 

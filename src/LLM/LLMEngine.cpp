@@ -344,20 +344,34 @@ void LLMEngine::loadChannelCache(Server* server, Channel* channel)
         {
             std::vector<llama_token> cached(cachedCount);
             size_t byteread = llama_state_seq_load_file(ctx, path.c_str(), 0, cached.data(), cached.size(), &cachedCount);
-            if (byteread > 0) {
+            cached.resize(cachedCount);
+
+            if (byteread <= 0)
+            {
+                // Unreadable file, rebuild from the log
+                std::cerr << "Failed to load Kv cache " << channel->kvCachePath << ", rebuilding from the history log\n";
+            }
+
+            // The cache must start with the current memory, otherwise memory.md changed since the save
+            const std::vector<llama_token> memoryTokens = loadMemoryTokens(server, channel);
+            const bool memoryUpToDate = cached.size() >= memoryTokens.size() &&
+                std::equal(memoryTokens.begin(), memoryTokens.end(), cached.begin());
+
+            if (byteread > 0 && memoryUpToDate) {
                 std::cout << "KV cache for #" << channel->name << ": " << cachedCount << " tokens loaded from disk" << std::endl;
                 server->m_llmTokens = std::move(cached);
                 server->m_llmCacheDirty = false;
                 return;
             }
-        }
 
-        // Unreadable file, other model or smaller n_ctx: rebuild from the log
-        std::cerr << "Failed to load " << channel->kvCachePath << ", rebuilding from the history log\n";
+            if (byteread > 0) {
+                std::cout << "Memory of #" << channel->name << " changed, rebuilding the KV cache\n";
+            }
+        }
         llama_memory_clear(mem, true);
     }
 
-    // 2. No usable cache: tokenize the history log and decode it.
+    // 2. No usable cache: tokenize the memory and the history log and decode them.
     resetChannelCacheFromHistory(server, channel);
 }
 
@@ -371,7 +385,11 @@ void LLMEngine::resetChannelCacheFromHistory(Server* server, Channel* channel)
     // Keep a quarter of the window free for the prompt and the reply (reasoning included)
     // const size_t budget = llama_n_ctx(ctx) - llama_n_ctx(ctx) / 4;
     const size_t maxTokens = gContextWindowSize * (1.0f - gTokenPercentageToDropWhenFull);
-    std::vector<llama_token> tokens = tokenizeChannelLog(*channel, maxTokens);
+
+    // Memory first: it is the prefix of the cache, the history fills the remaining budget
+    std::vector<llama_token> tokens = loadMemoryTokens(server, channel);
+    const std::vector<llama_token> history = tokenizeChannelLog(*channel, maxTokens - tokens.size());
+    tokens.insert(tokens.end(), history.begin(), history.end());
 
     if (!decodeTokens(ctx, tokens.data(), tokens.size())) {
         std::cerr << "Failed to decode the history of channel " << channel->name << "\n";
@@ -394,6 +412,40 @@ void LLMEngine::saveChannelCache(llama_context* ctx, Channel* channel, const std
         std::cerr << "Failed to save the KV cache to " << channel->kvCachePath << "\n";
         return;
     }
+}
+
+std::vector<llama_token> LLMEngine::loadMemoryTokens(Server* server, Channel* channel)
+{
+    // No memory yet is the normal case for a new channel, not an error
+    std::error_code ec;
+    const uintmax_t fileSize = std::filesystem::file_size(channel->memoryPath, ec);
+    if (ec || fileSize == 0)
+    {
+        std::cout << "no memory file for " << channel->name << std::endl;
+        return {};
+    }
+
+    // Read the whole file in one go
+    std::ifstream in(channel->memoryPath, std::ios::binary);
+    std::string text(static_cast<size_t>(fileSize), '\0');
+    if (!in.read(text.data(), std::streamsize(text.size())))
+    {
+        std::cerr << "Failed to read " << channel->memoryPath << ", channel memory ignored\n";
+        return {};
+    }
+
+    std::erase(text, '\r');
+    const size_t first = text.find_first_not_of(" \t\n");
+    if (first == std::string::npos)
+    {
+        return {};
+    }
+    const size_t last = text.find_last_not_of(" \t\n");
+    text = text.substr(first, last - first + 1);
+
+    std::vector<llama_token> tokens = tokenize(LLMFormat::fromMemory(channel->name, text));
+
+    return tokens;
 }
 
 void LLMEngine::exit()
