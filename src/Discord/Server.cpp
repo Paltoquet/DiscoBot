@@ -408,7 +408,7 @@ void Server::loadServerDescriptionFromDisk()
         uint16_t sortingPriority = static_cast<uint16_t>(this->channels.size());
 
         this->channels.emplace_back(channelId, channelName, type, parentId, sortingPriority,
-            makeChannelLogPath(this->name, channelName), makeLLMCachePath(this->name, channelName));
+            makeChannelLogPath(this->name, channelName), makeLLMCachePath(this->name, channelName), makeMemoryPath(this->name, channelName));
     }
 }
 
