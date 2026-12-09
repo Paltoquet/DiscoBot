@@ -10,6 +10,8 @@
 #include "Commands/PromptCommand.hpp"
 #include "Commands/PurgeCacheCommand.hpp"
 
+#include "Discord/Utility.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <ctime>
@@ -67,10 +69,21 @@ bool LLMEngine::initialize()
     // Vocab is responsible to convert token to readable text
     m_vocab = llama_model_get_vocab(m_model);
 
+    // Parameters from https://huggingface.co/Qwen/Qwen3.8-27B
+    // We recommend using the following sets of sampling parameters for generation:
+    //  Thinking Mode : temperature = 1.0, top_p = 0.95, top_k = 20, min_p = 0.0, presence_penalty = 0.0, repetition_penalty = 1.0
+
     // pick the next token from the score the model outputed
     m_sampler = llama_sampler_chain_init(llama_sampler_chain_default_params());
     // how many samples to keep
     llama_sampler_chain_add(m_sampler, llama_sampler_init_top_k(20));
+    // penalize tokens already generated, after top_k: scanning the full vocabulary is slow
+    llama_sampler_chain_add(m_sampler, llama_sampler_init_penalties(
+        llama_vocab_n_tokens(m_vocab),
+        64,     // penalty_last_n: look at the last 64 generated tokens
+        1.0f,   // penalty_repeat: 1.0 = disabled (Qwen3.8 card: repetition_penalty=1.0)
+        0.0f,   // penalty_freq: 0.0 = disabled
+        0.0f)); // penalty_present: 0.0 = disabled (Qwen3.8 card: presence_penalty=0.0)
     // which samples to keep
     llama_sampler_chain_add(m_sampler, llama_sampler_init_top_p(0.95f, 1));
     llama_sampler_chain_add(m_sampler, llama_sampler_init_min_p(0.0f, 1));
@@ -267,6 +280,11 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
 
     // 3. Remove the answer from the cache, it comes back through the catch up
     rollback();
+
+    // 4. Format the <think> </think> reasoning into Discord subtext lines
+    // -# 💭 ...
+    // -# 💭 ...
+    stripThinkingTokens(answer);
 
     return answer;
 }

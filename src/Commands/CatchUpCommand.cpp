@@ -71,10 +71,13 @@ void CatchUpCommand::process(LLMEngine* engine)
 
     done.wait();
 
-    // 3. append all the content to the channel history json file
+    // 3. format the message, remove discord side thinking
+    removeThinkingFromDiscordMessages(results);
+
+    // 4. append all the content to the channel history json file
     serverPtr->appendChannelMessages(channelPtr, results);
 
-    // 4. update log history and kv caches
+    // 5. update log history and kv caches
     bool enoughTokenSpace = engine->processMessages(serverPtr, channelPtr, results);
     if(!enoughTokenSpace)
     {
@@ -83,7 +86,7 @@ void CatchUpCommand::process(LLMEngine* engine)
         engine->resetChannelCacheFromHistory(serverPtr, channelPtr);
     }
 
-    // 5. (optional) Post the catch up in the channel it was requested from
+    // 6. (optional) Post the catch up in the channel it was requested from
     if (!m_silent)
     {
         std::vector<std::string> lines;

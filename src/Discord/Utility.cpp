@@ -1,13 +1,18 @@
 
 #include "Utility.hpp"
 
+#include <algorithm>
 #include <memory>
 #include <filesystem>
+#include <string_view>
 
 // timestamp message are done relative to discord creation, January 1, 2015
 const uint64_t kDiscordEpochMs = 1420070400000ull;
 // Discord rejects messages longer than 2000 characters.
 static constexpr size_t kMaxMessageLength = 2000;
+// Replace thinking <think> tokens with formated discord prefix, "-# " is Discord's subtext
+static constexpr std::string_view kThinkingPrefix = "-# 💭 ";
+static constexpr std::string_view kSpaces = " \t\r\n";
 
 // Discord's snowflake is a 64 bit identifier where:
 // 63..22	42 bits	Milliseconds elapsed since Discord epoch (2015-01-01T00:00:00.000Z, i.e., 1420070400000 Unix ms)
@@ -162,6 +167,110 @@ dpp::task<std::vector<dpp::message>> fetchAllMessagesSince(dpp::cluster& bot, dp
     });
 
     co_return all_messages;
+}
+
+// Remove the "-# 💭 " reasoning lines posted by bots (see stripThinkingTokens)
+// the model only see the replies.
+void removeThinkingFromDiscordMessages(std::vector<dpp::message>& messages)
+{
+    // Kept messages are moved toward the front, the dropped ones are cut once at the end
+    size_t kept = 0;
+    for (size_t i = 0; i < messages.size();)
+    {
+        dpp::message& msg = messages[i];
+
+        // A human writing "-# 💭 " keeps their message
+        if (msg.author.is_bot())
+        {
+            std::string& content = msg.content;
+            size_t thinkingPos = msg.content.find(kThinkingPrefix);
+            while (thinkingPos != std::string::npos)
+            {
+                size_t lineEnd = content.find('\n', thinkingPos);
+                lineEnd = lineEnd == std::string::npos ? content.size() : lineEnd + 1;
+                content.erase(thinkingPos, lineEnd - thinkingPos);
+                thinkingPos = msg.content.find(kThinkingPrefix, thinkingPos);
+            }
+
+            // remove message entirely
+            if (content.empty())
+            {
+                messages.erase(messages.begin() + i);
+                continue;
+            }
+        }
+
+        i++;
+    }
+    messages.erase(messages.begin() + kept, messages.end());
+}
+
+// Turns "<think> reasoning </think> reply" into Discord subtext lines followed by the reply.
+// Every reasoning line gets the "-# 💭 " prefix
+void stripThinkingTokens(std::string& answer)
+{
+    static constexpr std::string_view kOpenTag = "<think>";
+    static constexpr std::string_view kCloseTag = "</think>";
+
+    const size_t closePos = answer.find(kCloseTag);
+    if (closePos == std::string::npos)
+    {
+        // No reasoning block, still never post a stray <think>
+        for (size_t pos = answer.find(kOpenTag); pos != std::string::npos; pos = answer.find(kOpenTag, pos))
+        {
+            answer.erase(pos, kOpenTag.size());
+        }
+        return;
+    }
+
+    // <think> is a control token, it only shows up when rendered with special = true
+    const size_t openPos = answer.rfind(kOpenTag, closePos);
+    const size_t thinkingStart = openPos == std::string::npos ? 0 : openPos + kOpenTag.size();
+
+    const std::string_view text = answer;
+    const std::string_view thinking = text.substr(thinkingStart, closePos - thinkingStart);
+    std::string_view reply = text.substr(closePos + kCloseTag.size());
+    const size_t replyStart = reply.find_first_not_of(kSpaces);
+    reply = replyStart == std::string_view::npos ? std::string_view() : reply.substr(replyStart);
+
+    // The prefixes make the text grow: in place inserts would move the tail once per line,
+    // a single buffer sized up front is built in one pass instead
+    const size_t lineCount = std::count(thinking.begin(), thinking.end(), '\n') + 1;
+    std::string result;
+    result.reserve(thinking.size() + lineCount * kThinkingPrefix.size() + 1 + reply.size());
+
+    size_t lineStart = 0;
+    while (lineStart < thinking.size())
+    {
+        size_t lineEnd = thinking.find('\n', lineStart);
+        if (lineEnd == std::string_view::npos)
+        {
+            lineEnd = thinking.size();
+        }
+        std::string_view line = thinking.substr(lineStart, lineEnd - lineStart);
+        lineStart = lineEnd + 1;
+
+        // Discord shows a bare "-# " as is, empty lines are dropped
+        const size_t first = line.find_first_not_of(kSpaces);
+        if (first == std::string_view::npos)
+        {
+            continue;
+        }
+        line = line.substr(first, line.find_last_not_of(kSpaces) - first + 1);
+
+        result += kThinkingPrefix;
+        result += line;
+        result += '\n';
+    }
+
+    // Blank line between the reasoning and the reply
+    if (!result.empty() && !reply.empty())
+    {
+        result += '\n';
+    }
+    result += reply;
+
+    answer = std::move(result);
 }
 
 bool isGuildAdmin(dpp::snowflake guildId, const dpp::user& user)

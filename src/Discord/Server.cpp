@@ -350,6 +350,9 @@ void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
 
     done.wait();
 
+    // Remove all discord side thinking:
+    removeThinkingFromDiscordMessages(results);
+
     const std::filesystem::path& outPath = channel->discussionPath;
     std::error_code ec;
     std::filesystem::create_directories(outPath.parent_path(), ec);
