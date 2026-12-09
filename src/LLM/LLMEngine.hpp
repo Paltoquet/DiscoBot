@@ -40,6 +40,7 @@ public:
     void requestPrompt(const dpp::snowflake& guildId, dpp::snowflake channelId, const std::string& message);
     void requestCatchUp(const dpp::snowflake& guildId, dpp::snowflake channelId);
     void requestWipeServer(const dpp::snowflake& guildId);
+    void requestPurgeServerCache(const dpp::user& user, const dpp::snowflake& guildId, dpp::snowflake channelId);
 
     // Chatbot session
     void registerLLMServer(Server* server);

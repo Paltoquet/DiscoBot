@@ -51,11 +51,12 @@ std::string getEnv(const char* name) {
 
 std::vector<dpp::slashcommand> buildCommands(dpp::snowflake app_id) {
     dpp::slashcommand ping("ping", "Check that the bot is alive", app_id);
+    dpp::slashcommand purge("purge", "Clear KV attention cache", app_id);
 
     dpp::slashcommand hello("hello", "Say hello to someone", app_id);
     hello.add_option(dpp::command_option(dpp::co_user, "user", "Who to greet", false));
 
-    return { ping, hello };
+    return { ping, purge, hello };
 }
 
 int main() {
@@ -75,11 +76,11 @@ int main() {
 
     const std::string guild_id = getEnv("DISCO_GUILD_ID");
 
-    // we need i_message_content to retrieve messages
+    // we need i_message_content permission to retrieve messages
     dpp::cluster bot(token, dpp::i_default_intents | dpp::i_message_content);
     bot.on_log(dpp::utility::cout_logger());
 
-    // Start LLM engine before the bots
+    // Start LLM engine before the bot
     gLLMEngine = std::make_unique<LLMEngine>(&bot, modelPath);
     if (!gLLMEngine->initialize())
     {
@@ -97,7 +98,16 @@ int main() {
         if (name == "ping") {
             event.reply("Pong! Websocket latency: " +
                         std::to_string(static_cast<int>(bot.get_shard(0)->websocket_ping * 1000)) + " ms");
-        } else if (name == "hello") {
+        } 
+        else if (name == "purge") {
+            const dpp::user& user = event.command.get_issuing_user();
+            if (event.command.get_resolved_permission(user.id).has(dpp::p_administrator))
+            {
+                gLLMEngine->requestPurgeServerCache(user, event.command.guild_id, event.command.channel_id);
+            }
+            event.reply(dpp::message("Purging…").set_flags(dpp::m_ephemeral));
+        }
+        else if (name == "hello") {
             dpp::snowflake target = event.command.get_issuing_user().id;
             const auto param = event.get_parameter("user");
             if (std::holds_alternative<dpp::snowflake>(param)) {
@@ -163,8 +173,8 @@ int main() {
             [&](const auto& mention) { return mention.first.id == bot.me.id; });
         if (botTagged)
         {
-            replaceMention(event.msg.content, bot.me.id, gBotName);
-            gLLMEngine->requestPrompt(event.msg.guild_id, event.msg.channel_id, event.msg.content);
+            std::string sanitizedMsg = replaceMention(event.msg.content, bot.me.id, gBotName);
+            gLLMEngine->requestPrompt(event.msg.guild_id, event.msg.channel_id, sanitizedMsg);
             return;
         }
         // catch up command

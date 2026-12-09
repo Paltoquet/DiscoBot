@@ -25,6 +25,7 @@ public:
         INIT_SERVER,
         CATCH_UP,
         PROMPT,
+        PURGE,
         WIPE,
         UNKNOWN
     };

@@ -315,6 +315,19 @@ void Server::appendChannelMessages(Channel* channel, const std::vector<dpp::mess
     channel->lastMessageSent = messages.back().sent;
 }
 
+void Server::purgeChannelMessages(Channel* channel)
+{
+    // trunc empty the file
+    std::ofstream out(channel->discussionPath, std::ios::binary | std::ios::trunc);
+    if (!out)
+    {
+        std::cerr << "Failed to open " << channel->discussionPath << " for purging\n";
+        return;
+    }
+
+    channel->lastMessageSent = 0;
+}
+
 // ---------------------- Private Methods ----------------------
 void Server::downloadChannelHistory(dpp::cluster* bot, Channel* channel)
 {

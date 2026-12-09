@@ -25,21 +25,6 @@ dpp::snowflake time_t_to_snowflake(std::time_t t) {
     return dpp::snowflake{ (unix_ms - kDiscordEpochMs) << 22 };
 }
 
-// Replaces every tag of userId ("<@id>" and legacy "<@!id>") with userName
-std::string replaceMention(std::string content, dpp::snowflake userId, const std::string& userName)
-{
-    const std::string id = std::to_string(static_cast<uint64_t>(userId));
-    for (const std::string& tag : { "<@" + id + ">", "<@!" + id + ">" })
-    {
-        for (size_t pos = content.find(tag); pos != std::string::npos; pos = content.find(tag, pos))
-        {
-            content.replace(pos, tag.size(), userName);
-            pos += userName.size();
-        }
-    }
-    return content;
-}
-
 // Split the catch-up text into chunks Discord accepts, cutting between lines when possible.
 std::vector<std::string> splitForDiscord(const std::vector<std::string>& lines)
 {
@@ -162,6 +147,7 @@ dpp::task<std::vector<dpp::message>> fetchAllMessagesSince(dpp::cluster& bot, dp
             if (id > newestId) {
                 newestId = id;
             }
+
             all_messages.push_back(msg);
         }
 
@@ -176,4 +162,45 @@ dpp::task<std::vector<dpp::message>> fetchAllMessagesSince(dpp::cluster& bot, dp
     });
 
     co_return all_messages;
+}
+
+bool isGuildAdmin(dpp::snowflake guildId, const dpp::user& user)
+{
+    dpp::guild* g = dpp::find_guild(guildId);
+    uint64_t perms = g->base_permissions(&user);
+    return (perms & dpp::p_administrator) != 0;
+}
+
+dpp::message createAdminMesssage(const dpp::user& user, const std::string& message)
+{
+    dpp::message msg;
+    msg.author = user;
+    // now
+    msg.sent = std::time(nullptr);
+    msg.content = message;
+    return msg;
+}
+
+// Replaces every tag of userId ("<@id>" and legacy "<@!id>") with userName
+std::string replaceMention(std::string content, dpp::snowflake userId, const std::string& userName)
+{
+    const std::string id = std::to_string(static_cast<uint64_t>(userId));
+    for (const std::string& tag : { "<@" + id + ">", "<@!" + id + ">" })
+    {
+        for (size_t pos = content.find(tag); pos != std::string::npos; pos = content.find(tag, pos))
+        {
+            content.replace(pos, tag.size(), userName);
+            pos += userName.size();
+        }
+    }
+    return content;
+}
+
+void replaceAll(std::string& msg, const std::string& search, const std::string& replace)
+{
+    size_t pos = 0;
+    while ((pos = msg.find(search, pos)) != std::string::npos) {
+        msg.replace(pos, search.length(), replace);
+        pos += replace.length();
+    }
 }

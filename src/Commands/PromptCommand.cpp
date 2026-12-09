@@ -22,7 +22,6 @@ PromptCommand::PromptCommand(const dpp::snowflake& guildId, const dpp::snowflake
 
 void PromptCommand::process(LLMEngine* engine)
 {
-    // safety check if 2 InitServerCommand have been added at the same time
     Server* serverPtr = findServer(m_guildId);
     if (!serverPtr)
     {
@@ -41,7 +40,7 @@ void PromptCommand::process(LLMEngine* engine)
 
     if (!channelPtr)
     {
-        std::cerr << "Unknown channel" << m_channelId << "in PromptCommand" << std::endl;
+        std::cerr << "Unknown channel " << m_channelId << " in PromptCommand" << std::endl;
         return;
     }
 
@@ -56,6 +55,17 @@ void PromptCommand::process(LLMEngine* engine)
 
     // 3. generate answer
     std::string answer = engine->generateAnswer(serverPtr, channelPtr, 4000);
+
+    // a bit of polishing
+    // answer.replace()  <think>  :white_sun_cloud: :thinking: :white_sun_cloud:
+    // answer.replace()  </think>  :white_sun_cloud: :thinking: :white_sun_cloud:
+    // replaceAll(answer, "<think>", ":white_sun_cloud: :thinking: :white_sun_cloud:");
+    // replaceAll(answer, "<think>", "***** :thinking: *****");
+    // replaceAll(answer, "</think>", "***** :thinking: *****");
+
+    std::cout << "***** bot answer ***** \n";
+    std::cout << answer << "\n";
+    std::cout << "********************** \n";
 
     // 4. send response to bot
     dpp::cluster* bot = engine->bot();

@@ -41,7 +41,7 @@ LLMFormat LLMFormat::answerHeader(const std::string& author, std::time_t sent)
 LLMFormat LLMFormat::fromMemory(const std::string& channelName, const std::string& memory)
 {
     LLMFormat result;
-    result.content = std::format("This is your memory to remember, accross all messages, very important: {}\n", channelName, memory);
+    result.content = std::format("This is your memory to remember, accross all messages, very important: {}\n", memory);
     return result;
 }
 

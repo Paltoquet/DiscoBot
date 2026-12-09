@@ -52,6 +52,7 @@ public:
     void saveDescriptionToDisk();
     void loadFromDisk();
     void appendChannelMessages(Channel* channel, const std::vector<dpp::message>& messages);
+    void purgeChannelMessages(Channel* channel);
     void print();
 
 private:
