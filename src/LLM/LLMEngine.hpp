@@ -51,6 +51,8 @@ public:
     void resetChannelCacheFromHistory(Server* server, Channel* channel);
     // Tokens of the channel's memory.md block, the prefix of its KV cache.
     std::vector<llama_token> loadMemoryTokens(Server* server, Channel* channel);
+    // Tokens of the system user, use for reasoning parameters
+    std::vector<llama_token> loadSystemTokens();
     // Generates the bot's next message in the active channel and keeps it in the KV cache.
     std::string generateAnswer(Server* server, Channel* channel, uint32_t maxWords = 256);
 
@@ -61,7 +63,8 @@ private:
     void push(std::unique_ptr<ICommand> command);
 
     // LLM cache
-    std::vector<llama_token> tokenize(const LLMFormat& text) const;
+    // parseSpecial = true only for our own chat scaffolding (LLMFormat::systemHeader), never Discord content
+    std::vector<llama_token> tokenize(const LLMFormat& text, bool parseSpecial = false) const;
     std::vector<llama_token> tokenizeChannelLog(const Channel& channel, size_t maxTokens) const;
     // wantLogits: request the logits of the last token, required to sample right after
     bool decodeTokens(llama_context* ctx, const llama_token* tokens, size_t count, bool wantLogits = false);

@@ -202,7 +202,6 @@ void removeThinkingFromDiscordMessages(std::vector<dpp::message>& messages)
 
         i++;
     }
-    messages.erase(messages.begin() + kept, messages.end());
 }
 
 // Turns "<think> reasoning </think> reply" into Discord subtext lines followed by the reply.

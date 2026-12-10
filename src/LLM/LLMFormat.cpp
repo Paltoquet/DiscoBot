@@ -28,27 +28,99 @@ LLMFormat LLMFormat::fromDiscordMessage(const dpp::message& msg)
     return result;
 }
 
-LLMFormat LLMFormat::answerHeader(const std::string& author, std::time_t sent)
+LLMFormat LLMFormat::userHeader()
+{
+    LLMFormat result;
+    result.content = "<|im_start|>user\n";
+    return result;
+}
+
+LLMFormat LLMFormat::userEnd()
+{
+    LLMFormat result;
+    result.content = "<|im_end|>\n";
+    return result;
+}
+
+LLMFormat LLMFormat::assistantNoThinkingHeader()
+{
+    LLMFormat result;
+    result.content = "<|im_start|>assistant\n";
+    // from the jinja template
+    result.content += "<think>\n</think>\n";
+    return result;
+}
+
+LLMFormat LLMFormat::assistantThinkingHeader()
+{
+    LLMFormat result;
+    result.content = "<|im_start|>assistant\n";
+    // from the jinja template
+    result.content += "<think>\n";
+    return result;
+}
+
+LLMFormat LLMFormat::assistantEnd()
+{
+    LLMFormat result;
+    result.content = "<|im_end|>\n";
+    return result;
+}
+
+LLMFormat LLMFormat::startAnswer(const std::string& author, std::time_t sent)
 {
     LLMFormat result;
     auto utc_sec = std::chrono::floor<std::chrono::seconds>(
         std::chrono::system_clock::from_time_t(sent));
 
-    result.content = std::format("[{:%Y-%m-%d %H:%M:%S}] {}: ", utc_sec, author);
+    result.content = "<|im_start|>user\n";
+    result.content += std::format("[{:%Y-%m-%d %H:%M:%S}] {}:\n", utc_sec, author);
+    result.content += "<|im_end|>\n";
     return result;
 }
 
-LLMFormat LLMFormat::fromMemory(const std::string& channelName, const std::string& memory)
+LLMFormat LLMFormat::answerEnd()
 {
     LLMFormat result;
-    result.content = std::format("This is your memory to remember, accross all messages, very important: {}\n", memory);
+    result.content = "<|im_end|>\n";
     return result;
 }
 
-LLMFormat LLMFormat::endOfMessage()
+LLMFormat LLMFormat::formatMemory(const std::string& channelName, const std::string& memory)
 {
     LLMFormat result;
-    result.content = "\n";
+    result.content = "<|im_start|>system\n";
+    result.content += std::format("This is your memory to remember, across all messages, very important: {}\n", memory);
+    result.content += "<|im_end|>\n";
+    return result;
+}
+
+LLMFormat LLMFormat::systemHeader(ReasoningEffort effort)
+{
+    // Word for word what Qwen3.8's chat template renders for each reasoning_effort with no system content
+    LLMFormat result;
+    if (effort == ReasoningEffort::LOW)
+    {
+        result.content =
+            "<|im_start|>system\n"
+            "Reasoning effort is set to low. Keep your thinking brief and focused, moving directly to the conclusion without unnecessary elaboration.\n"
+            "<|im_end|>\n";
+    }
+    else if (effort == ReasoningEffort::MEDIUM)
+    {
+        // The template has no medium instruction
+        result.content =
+            "<|im_start|>system\n"
+            "Reasoning effort is set to medium.\n"
+            "<|im_end|>\n";
+    }
+    else
+    {
+        result.content =
+            "<|im_start|>system\n"
+            "Reasoning effort is set to xhigh. Please think carefully through the task, validate key assumptions, consider plausible alternatives, and prioritize correctness, consistency, and clarity in the final answer.\n"
+            "<|im_end|>\n";
+    }
     return result;
 }
 

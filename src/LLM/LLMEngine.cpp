@@ -26,6 +26,13 @@ const uint32_t gContextWindowSize = 32768;
 // Dropping 25% should be sufficient.
 const float gTokenPercentageToDropWhenFull = 0.25f;
 
+// Qwen 3.8 supports reasoning strength, for fast messages and avoid the model looping use Low
+// Qwen3.8 comes with official support for reasoning_effort, which can be used to adjust reasoning depth and control cost :
+// - xhigh(default) : for complex tasks demanding thorough analysis
+// - medium : balancing accuracy and speed
+// - low : efficient reasoning optimizing for speed and cost
+ReasoningEffort gReasoningEffort = ReasoningEffort::LOW;
+
 // llama.cpp takes char paths as UTF-8; channel names often have accents or emoji
 static std::string utf8String(const std::filesystem::path& path)
 {
@@ -132,21 +139,60 @@ void LLMEngine::registerLLMServer(Server* server)
 
 bool LLMEngine::processMessages(Server* server, Channel* channel, const std::vector<dpp::message>& messages)
 {
+    const dpp::snowflake botId = m_bot->me.id;
     std::vector<llama_token> tokens;
-    tokens.reserve(messages.size());
+    std::vector<llama_token> userHeader = tokenize(LLMFormat::userHeader(), true);
+    std::vector<llama_token> userEnd = tokenize(LLMFormat::userEnd(), true);
+    std::vector<llama_token> assitantHeader = tokenize(LLMFormat::assistantNoThinkingHeader(), true);
+    std::vector<llama_token> assitantEnd = tokenize(LLMFormat::assistantEnd(), true);
+    // tokens = tokenize(LLMFormat::userHeader(), true);
+
+    auto beginUserTurn = [&tokens, &userHeader]() {
+        tokens.insert(tokens.end(), userHeader.begin(), userHeader.end());
+    };
+
+    auto endUserTurn = [&tokens, &userEnd]() {
+        tokens.insert(tokens.end(), userEnd.begin(), userEnd.end());
+    };
+
+    auto beginAssistantTurn = [&tokens, &assitantHeader]() {
+        tokens.insert(tokens.end(), assitantHeader.begin(), assitantHeader.end());
+    };
+
+    auto endAssistantTurn = [&tokens, &assitantEnd]() {
+        tokens.insert(tokens.end(), assitantEnd.begin(), assitantEnd.end());
+    };
+
+    beginUserTurn();
+
     for (uint32_t i = 0; i < messages.size(); i++)
     {
+        bool isBotMessage = messages.at(i).author.id == botId;
+        if (isBotMessage)
+        {
+            endUserTurn();
+            beginAssistantTurn();
+        }
+
         LLMFormat currentEntry = LLMFormat::fromDiscordMessage(messages.at(i));
         std::vector<llama_token> currentTokens = tokenize(currentEntry);
         tokens.insert(tokens.end(), currentTokens.begin(), currentTokens.end());
+
+        if (isBotMessage)
+        {
+            endAssistantTurn();
+            beginUserTurn();
+        }
     }
+
+    endUserTurn();
 
     // check if KV cache is big enough
     if (gContextWindowSize <= (server->m_llmTokens.size() + tokens.size()))
     {
         return false;
     }
-    
+
     decodeTokens(server->m_llmContext, tokens.data(), tokens.size());
     server->m_llmTokens.insert(server->m_llmTokens.end(), tokens.begin(), tokens.end());
     return true;
@@ -173,8 +219,11 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
     const dpp::user& me = m_bot->me;
     const std::string botName = me.global_name.empty() ? me.username : me.global_name;
 
-    const std::vector<llama_token> headerTokens = tokenize(LLMFormat::answerHeader(botName, std::time(nullptr)));
-    const std::vector<llama_token> endTokens = tokenize(LLMFormat::endOfMessage());
+    std::vector<llama_token> headerTokens = tokenize(LLMFormat::assistantThinkingHeader(), true);
+    // const std::vector<llama_token> assistantTokens = tokenize(LLMFormat::answerHeader(botName, std::time(nullptr)), true);
+    // const std::vector<llama_token> assistantTokens = tokenize(LLMFormat::assistantHeader(), true);
+    const std::vector<llama_token> endTokens = tokenize(LLMFormat::assistantEnd(), true);
+    // headerTokens.insert(headerTokens.end(), assistantTokens.begin(), assistantTokens.end());
 
     // Rough budget, ~2 tokens per word. Not enough room: reload the newest part of the history
     const size_t nCtx = llama_n_ctx(ctx);
@@ -256,12 +305,12 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
 
         // The model started a new "[date] author:" line: it is writing someone else's message
         answer += generatedWord;
-        const size_t nextLine = answer.rfind("\n[");
-        if (nextLine != std::string::npos)
-        {
-            answer.resize(std::min(nextLine, answer.size()));
-            break;
-        }
+        // const size_t nextLine = answer.rfind("\n[");
+        // if (nextLine != std::string::npos)
+        // {
+        //     answer.resize(std::min(nextLine, answer.size()));
+        //     break;
+        // }
 
         // update the kv cache
         if (!decodeTokens(ctx, &token, 1, true))
@@ -291,14 +340,14 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
 
 // ---------------------- LLM cache ----------------------
 
-std::vector<llama_token> LLMEngine::tokenize(const LLMFormat& text) const
+std::vector<llama_token> LLMEngine::tokenize(const LLMFormat& text, bool parseSpecial) const
 {
-    // parse_special = false: Discord users must not be able to inject control tokens like <|im_start|>
-    const int32_t tokenCount = llama_tokenize(m_vocab, text.data(), int32_t(text.size()), nullptr, 0, false, false);
+    // parseSpecial = false for Discord content: users must not be able to inject control tokens like <|im_start|>
+    const int32_t tokenCount = llama_tokenize(m_vocab, text.data(), int32_t(text.size()), nullptr, 0, false, parseSpecial);
     // llama_tokenize return a negative value on error, intended
     assert(tokenCount <= 0);
     std::vector<llama_token> tokens(-tokenCount);
-    llama_tokenize(m_vocab, text.data(), int32_t(text.size()), tokens.data(), -tokenCount, false, false);
+    llama_tokenize(m_vocab, text.data(), int32_t(text.size()), tokens.data(), -tokenCount, false, parseSpecial);
     return tokens;
 }
 
@@ -311,8 +360,10 @@ std::vector<llama_token> LLMEngine::tokenizeChannelLog(const Channel& channel, s
     }
 
     // One line per message, oldest first (see messageToJson)
-    // std::vector<std::string> lines;
+    const dpp::user& me = m_bot->me;
+    std::string botName = me.global_name.empty() ? me.username : me.global_name;
     std::vector<LLMFormat> lines;
+    std::vector<bool> isBotMessages;
     for (std::string line; std::getline(in, line);) {
         nlohmann::json msg = nlohmann::json::parse(line, nullptr, false);
         if (msg.is_discarded()) {
@@ -320,24 +371,69 @@ std::vector<llama_token> LLMEngine::tokenizeChannelLog(const Channel& channel, s
         }
         // lines.push_back(std::format("[{}] {}: {}\n",
             // msg.value("dateUTC", std::string()), msg.value("author", std::string()), msg.value("content", std::string())));
+        const std::string& author = msg.value("author", std::string());
         lines.push_back(LLMFormat::fromJSON(msg));
+        isBotMessages.push_back(author.compare(botName) == 0);
     }
+    std::vector<llama_token> userHeader = tokenize(LLMFormat::userHeader(), true);
+    std::vector<llama_token> userEnd = tokenize(LLMFormat::userEnd(), true);
+    std::vector<llama_token> assitantHeader = tokenize(LLMFormat::assistantNoThinkingHeader(), true);
+    std::vector<llama_token> assitantEnd = tokenize(LLMFormat::assistantEnd(), true);
+
+    auto beginUserTurn = [&userHeader](std::vector<llama_token>& tokens) {
+        tokens.insert(tokens.end(), userHeader.begin(), userHeader.end());
+    };
+
+    auto endUserTurn = [&userEnd](std::vector<llama_token>& tokens) {
+        tokens.insert(tokens.end(), userEnd.begin(), userEnd.end());
+    };
+
+    auto beginAssistantTurn = [&assitantHeader](std::vector<llama_token>& tokens) {
+        tokens.insert(tokens.end(), assitantHeader.begin(), assitantHeader.end());
+    };
+
+    auto endAssistantTurn = [&assitantEnd](std::vector<llama_token>& tokens) {
+        tokens.insert(tokens.end(), assitantEnd.begin(), assitantEnd.end());
+    };
 
     // read token until limit is reached, newest are always kept -> reverse iterator
     std::vector<llama_token> tokens;
     tokens.reserve(maxTokens);
-    for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
-        std::vector<llama_token> lineTokens = tokenize(*it);
+    size_t tokenLimit = maxTokens - userHeader.size();
+
+    // done in reverse to make sure we don t go over budget
+    tokens.insert(tokens.end(), userEnd.rbegin(), userEnd.rend());
+
+    for(int i = static_cast<int>(lines.size()) - 1; i >= 0; i--)
+    {
+        std::vector<llama_token> lineTokens;
+        if (isBotMessages.at(i)) {
+            endUserTurn(lineTokens);
+            beginAssistantTurn(lineTokens);
+        }
+
+        const std::vector<llama_token>& tokenizedLine = tokenize(lines.at(i));
+        lineTokens.insert(lineTokens.end(), tokenizedLine.begin(), tokenizedLine.end());
+
+        if (isBotMessages.at(i)) {
+            endAssistantTurn(lineTokens);
+            beginUserTurn(lineTokens);
+        }
+
         // stop if reached limit
-        if (tokens.size() + lineTokens.size() > maxTokens) {
+        if (tokens.size() + lineTokens.size() > tokenLimit) {
             break;
         }
         // Newest line first, each reversed; the final reverse restores order
         tokens.insert(tokens.end(), lineTokens.rbegin(), lineTokens.rend());
     }
 
+    // begin/end initial user turn
+    tokens.insert(tokens.end(), userHeader.rbegin(), userHeader.rend());
+
     // put history back from old to newest
     std::reverse(tokens.begin(), tokens.end());
+
     return tokens;
 }
 
@@ -399,7 +495,11 @@ void LLMEngine::loadChannelCache(Server* server, Channel* channel)
             }
 
             // The cache must start with the current memory, otherwise memory.md changed since the save
-            const std::vector<llama_token> memoryTokens = loadMemoryTokens(server, channel);
+            std::vector<llama_token> memoryTokens = loadMemoryTokens(server, channel);
+            // do the same for the system parameters
+            const std::vector<llama_token> systemTokens = loadSystemTokens();
+            memoryTokens.insert(memoryTokens.end(), systemTokens.begin(), systemTokens.end());
+
             const bool memoryUpToDate = cached.size() >= memoryTokens.size() &&
                 std::equal(memoryTokens.begin(), memoryTokens.end(), cached.begin());
 
@@ -432,8 +532,13 @@ void LLMEngine::resetChannelCacheFromHistory(Server* server, Channel* channel)
     // const size_t budget = llama_n_ctx(ctx) - llama_n_ctx(ctx) / 4;
     const size_t maxTokens = gContextWindowSize * (1.0f - gTokenPercentageToDropWhenFull);
 
-    // Memory first: it is the prefix of the cache, the history fills the remaining budget
+    // memory.md tokens, guideline
     std::vector<llama_token> tokens = loadMemoryTokens(server, channel);
+    // system instructions, reasoning_effort
+    std::vector<llama_token> systemTokens = loadSystemTokens();
+    tokens.insert(tokens.end(), systemTokens.begin(), systemTokens.end());
+
+    // history tokens fill the remaining budget
     const std::vector<llama_token> history = tokenizeChannelLog(*channel, maxTokens - tokens.size());
     tokens.insert(tokens.end(), history.begin(), history.end());
 
@@ -489,9 +594,15 @@ std::vector<llama_token> LLMEngine::loadMemoryTokens(Server* server, Channel* ch
     const size_t last = text.find_last_not_of(" \t\n");
     text = text.substr(first, last - first + 1);
 
-    std::vector<llama_token> tokens = tokenize(LLMFormat::fromMemory(channel->name, text));
+    std::vector<llama_token> tokens = tokenize(LLMFormat::formatMemory(channel->name, text), true);
 
     return tokens;
+}
+
+std::vector<llama_token> LLMEngine::loadSystemTokens()
+{
+    // see your model template jinja file
+    return tokenize(LLMFormat::systemHeader(gReasoningEffort), true);
 }
 
 void LLMEngine::exit()
