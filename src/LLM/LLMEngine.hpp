@@ -41,6 +41,7 @@ public:
     void requestCatchUp(const dpp::snowflake& guildId, dpp::snowflake channelId);
     void requestWipeServer(const dpp::snowflake& guildId);
     void requestPurgeServerCache(const dpp::user& user, const dpp::snowflake& guildId, dpp::snowflake channelId);
+    bool isFullOfRequests();
 
     // Chatbot session
     void registerLLMServer(Server* server);

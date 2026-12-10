@@ -25,6 +25,7 @@ const uint32_t gContextWindowSize = 32768;
 // When the KV cache is full, llamacpp can't process token anymore, we need to make some room.
 // Dropping 25% should be sufficient.
 const float gTokenPercentageToDropWhenFull = 0.25f;
+const uint32_t gSimultaneousCommandLimit = 3;
 
 // Qwen 3.8 supports reasoning strength, for fast messages and avoid the model looping use Low
 // Qwen3.8 comes with official support for reasoning_effort, which can be used to adjust reasoning depth and control cost :
@@ -620,6 +621,11 @@ void LLMEngine::push(std::unique_ptr<ICommand> command)
     }
     // Notify after unlocking so the woken thread doesn't block on the mutex again.
     m_wakeUpCv.notify_one();
+}
+
+bool LLMEngine::isFullOfRequests()
+{
+    return m_cmdQueue.size() > gSimultaneousCommandLimit;
 }
 
 void LLMEngine::requestInitServer(const dpp::guild& server)

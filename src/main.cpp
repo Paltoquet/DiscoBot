@@ -161,11 +161,18 @@ int main() {
             [&](const auto& mention) { return mention.first.id == bot.me.id; });
         if (botTagged)
         {
-            // Discord shows it ~10 s or until the bot posts a message
-            bot.channel_typing(event.msg.channel_id);
-            std::string sanitizedMsg = replaceMention(event.msg.content, bot.me.id, gBotName);
-            gLLMEngine->requestPrompt(event.msg.guild_id, event.msg.channel_id, sanitizedMsg);
-            return;
+            if (!gLLMEngine->isFullOfRequests())
+            {
+                // Discord shows it ~10 s or until the bot posts a message
+                bot.channel_typing(event.msg.channel_id);
+                std::string sanitizedMsg = replaceMention(event.msg.content, bot.me.id, gBotName);
+                gLLMEngine->requestPrompt(event.msg.guild_id, event.msg.channel_id, sanitizedMsg);
+                return;
+            }
+            else
+            {
+                event.reply("Stop spamming you dumb :duck:");
+            }
         }
         // catch up command
         if (event.msg.content.find("catchup") != std::string::npos)
