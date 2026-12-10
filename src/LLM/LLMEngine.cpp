@@ -301,16 +301,10 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
         }
         generatedWord.resize(n);
 
-        std::cout << "generated: " << generatedWord << std::endl;
+        // std::cout << "generated: " << generatedWord << std::endl;
 
         // The model started a new "[date] author:" line: it is writing someone else's message
         answer += generatedWord;
-        // const size_t nextLine = answer.rfind("\n[");
-        // if (nextLine != std::string::npos)
-        // {
-        //     answer.resize(std::min(nextLine, answer.size()));
-        //     break;
-        // }
 
         // update the kv cache
         if (!decodeTokens(ctx, &token, 1, true))
@@ -334,6 +328,9 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
     // -# 💭 ...
     // -# 💭 ...
     stripThinkingTokens(answer);
+
+    // 5. remove potential "[2026-12-10 hh:mm:ss] CCPBot:" added by the bot
+    stripMessagingTokens(answer, botName);
 
     return answer;
 }

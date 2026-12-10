@@ -52,11 +52,7 @@ std::string getEnv(const char* name) {
 std::vector<dpp::slashcommand> buildCommands(dpp::snowflake app_id) {
     dpp::slashcommand ping("ping", "Check that the bot is alive", app_id);
     dpp::slashcommand purge("purge", "Clear KV attention cache", app_id);
-
-    dpp::slashcommand hello("hello", "Say hello to someone", app_id);
-    hello.add_option(dpp::command_option(dpp::co_user, "user", "Who to greet", false));
-
-    return { ping, purge, hello };
+    return { ping, purge };
 }
 
 int main() {
@@ -106,14 +102,6 @@ int main() {
                 gLLMEngine->requestPurgeServerCache(user, event.command.guild_id, event.command.channel_id);
             }
             event.reply(dpp::message("Purging…").set_flags(dpp::m_ephemeral));
-        }
-        else if (name == "hello") {
-            dpp::snowflake target = event.command.get_issuing_user().id;
-            const auto param = event.get_parameter("user");
-            if (std::holds_alternative<dpp::snowflake>(param)) {
-                target = std::get<dpp::snowflake>(param);
-            }
-            event.reply("Hello, " + dpp::user::get_mention(target) + "! :wave:");
         }
     });
 
@@ -173,6 +161,8 @@ int main() {
             [&](const auto& mention) { return mention.first.id == bot.me.id; });
         if (botTagged)
         {
+            // Discord shows it ~10 s or until the bot posts a message
+            bot.channel_typing(event.msg.channel_id);
             std::string sanitizedMsg = replaceMention(event.msg.content, bot.me.id, gBotName);
             gLLMEngine->requestPrompt(event.msg.guild_id, event.msg.channel_id, sanitizedMsg);
             return;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <memory>
 #include <filesystem>
+#include <regex>
 #include <string_view>
 
 // timestamp message are done relative to discord creation, January 1, 2015
@@ -270,6 +271,16 @@ void stripThinkingTokens(std::string& answer)
     result += reply;
 
     answer = std::move(result);
+}
+
+// Removes the "[date] Author: " prefixes the model might add from the history log
+void stripMessagingTokens(std::string& answer, const std::string& botName)
+{
+    // "[anything] botName:" at the start of the answer or of any line, $1 puts the line break back
+    // [^\\]\\n]* everything except ] and \n, followed by ]
+    // :[ \\t]*\\n? the model either continues on the same line or on the next one
+    const std::regex prefix("(^|\\n)\\[[^\\]\\n]*\\] " + botName + ":[ \\t]*\\n?", std::regex::ECMAScript);
+    answer = std::regex_replace(answer, prefix, "$1");
 }
 
 bool isGuildAdmin(dpp::snowflake guildId, const dpp::user& user)

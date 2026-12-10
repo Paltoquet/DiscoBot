@@ -10,6 +10,7 @@ dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::sn
 dpp::task<std::vector<dpp::message>> fetchAllMessagesSince(dpp::cluster& bot, dpp::snowflake channelId, std::time_t since);
 void removeThinkingFromDiscordMessages(std::vector<dpp::message>& messages);
 void stripThinkingTokens(std::string& answer);
+void stripMessagingTokens(std::string& answer, const std::string& botName);
 bool isGuildAdmin(dpp::snowflake guildId, const dpp::user& user);
 dpp::message createAdminMesssage(const dpp::user& user, const std::string& message);
 void replaceAll(std::string& msg, const std::string& search, const std::string& replace);
