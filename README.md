@@ -1,8 +1,8 @@
 # DiscoBot
 
-DiscoBot is a simple LLM project allowing you to monitor your local LLM in your discord servers.
-Each discord channel has its own context, the bot do not remember things cross channel and server.
-We use the [llamacpp](https://github.com/ggml-org/llama.cpp) for loading the LLM and the [DPP](https://dpp.dev/) library for interacting with discord.
+DiscoBot is a simple LLM project allowing you to monitor your local LLM in your discord servers.<br/>
+Each discord channel has its own context, the bot do not remember things cross channel and server.<br/>
+We use the [llamacpp](https://github.com/ggml-org/llama.cpp) for loading the LLM and the [DPP](https://dpp.dev/) library for interacting with discord.<br/>
 Llamacpp is linked statically, we force people to build it manually with their custom configuration (Vulkan, SIMD, ...), the lib then need to be copied to _DiscoBot\ThirdParty\llamacpp_
 
 ## Things to have a look
