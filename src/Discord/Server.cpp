@@ -17,7 +17,7 @@
 std::mutex gServerListLock;
 std::unordered_map<dpp::snowflake, std::unique_ptr<Server>> gServers;
 
-// Should be C:\Users\Silferinor\Projects\DiscoBot\data
+// Should be C:\Users\LLM\Projects\DiscoBot\data
 #ifndef SERVER_DATA_DIR
 #define SERVER_DATA_DIR "./data"
 #endif

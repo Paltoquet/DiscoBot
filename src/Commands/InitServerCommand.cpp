@@ -3,8 +3,6 @@
 
 #include "LLM/LLMEngine.hpp"
 
-#include <iostream>
-
 extern std::mutex gServerListLock;
 
 // ---------------------- Commands ----------------------

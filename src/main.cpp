@@ -29,8 +29,6 @@
 
 
 std::unique_ptr<LLMEngine> gLLMEngine;
-std::string gBotName = "@CCPBot";
-
 extern std::mutex gServerListLock;
 
 std::string getEnv(const char* name) {
@@ -51,12 +49,16 @@ std::string getEnv(const char* name) {
 
 std::vector<dpp::slashcommand> buildCommands(dpp::snowflake app_id) {
     dpp::slashcommand ping("ping", "Check that the bot is alive", app_id);
-    dpp::slashcommand purge("purge", "Clear KV attention cache", app_id);
-    return { ping, purge };
+    dpp::slashcommand purge("purge", "Clear KV attention cache, history is discarded", app_id);
+    dpp::slashcommand reload("reload", "Reload the full history", app_id);
+    dpp::slashcommand privateMessage("pm", "Send a private message using the channel history", app_id);
+    privateMessage.add_option(dpp::command_option(dpp::co_user, "user", "Who receives the private message", true));
+    privateMessage.add_option(dpp::command_option(dpp::co_string, "message", "Orders, milord ?", true));
+    return { ping, purge, reload, privateMessage };
 }
 
 int main() {
-    // https://dpp.dev/creating-a-bot-application.html
+    // how to: https://dpp.dev/creating-a-bot-application.html
     const std::string token = getEnv("DISCO_BOT_TOKEN");
     // "C:\PathTo\Qwen\Qwen3.8-27B-FP8\Qwen3.8-27B-Q8_0.gguf"
     const std::string modelPath = getEnv("DISCO_BOT_LLM");
@@ -69,8 +71,6 @@ int main() {
         std::cerr << "Please set the DISCO_BOT_LLM environment variable to your .gguf model.\n";
         return 1;
     }
-
-    const std::string guild_id = getEnv("DISCO_GUILD_ID");
 
     // we need i_message_content permission to retrieve messages
     dpp::cluster bot(token, dpp::i_default_intents | dpp::i_message_content);
@@ -103,17 +103,43 @@ int main() {
             }
             event.reply(dpp::message("Purging…").set_flags(dpp::m_ephemeral));
         }
+        else if (name == "reload") {
+            const dpp::user& user = event.command.get_issuing_user();
+            if (event.command.get_resolved_permission(user.id).has(dpp::p_administrator))
+            {
+                gLLMEngine->requestReloadServer(event.command.guild_id, event.command.channel_id);
+                event.reply(dpp::message("Reloading…").set_flags(dpp::m_ephemeral));
+            }
+        }
+        else if (name == "pm") {
+            const dpp::snowflake targetId = std::get<dpp::snowflake>(event.get_parameter("user"));
+            const dpp::user& target = event.command.get_resolved_user(targetId);
+            const std::string message = std::get<std::string>(event.get_parameter("message"));
+
+            // Discord refuses DMs between bots
+            if (target.is_bot())
+            {
+                event.reply(dpp::message("I can't send private messages to bots.").set_flags(dpp::m_ephemeral));
+                return;
+            }
+            if (gLLMEngine->isFullOfRequests())
+            {
+                event.reply(dpp::message("Too many requests, sorry...").set_flags(dpp::m_ephemeral));
+                return;
+            }
+
+            gLLMEngine->requestPrivateMessage(event.command.guild_id, event.command.channel_id, target, message);
+            // Discord expects a reply within 3 s, only the issuer sees it
+            const std::string targetName = target.global_name.empty() ? target.username : target.global_name;
+            event.reply(dpp::message(":ninja: target acknowledge, whispering to " + targetName + "…").set_flags(dpp::m_ephemeral));
+        }
     });
 
-    bot.on_ready([&bot, guild_id](const dpp::ready_t&) {
+    bot.on_ready([&bot](const dpp::ready_t&) {
         // Only register commands once, not on every reconnect.
         if (dpp::run_once<struct register_bot_commands>()) {
             auto commands = buildCommands(bot.me.id);
-            if (!guild_id.empty()) {
-                bot.guild_bulk_command_create(commands, dpp::snowflake(guild_id));
-            } else {
-                bot.global_bulk_command_create(commands);
-            }
+            bot.global_bulk_command_create(commands);
         }
         std::cout << "Logged in as " << bot.me.format_username() << "\n";
     });
@@ -129,7 +155,6 @@ int main() {
         {
             Server freshServer = Server(event.created);
             if (*candidateServer == freshServer)
-            // if (false)
             {
                 // Found existing cached server, nothing to be done
                 return;
@@ -165,7 +190,7 @@ int main() {
             {
                 // Discord shows it ~10 s or until the bot posts a message
                 bot.channel_typing(event.msg.channel_id);
-                std::string sanitizedMsg = replaceMention(event.msg.content, bot.me.id, gBotName);
+                std::string sanitizedMsg = replaceMention(event.msg.content, bot.me.id, bot.me.global_name);
                 gLLMEngine->requestPrompt(event.msg.guild_id, event.msg.channel_id, sanitizedMsg);
                 return;
             }

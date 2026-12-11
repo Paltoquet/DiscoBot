@@ -9,6 +9,8 @@
 #include "Commands/WipeServerCommand.hpp"
 #include "Commands/PromptCommand.hpp"
 #include "Commands/PurgeCacheCommand.hpp"
+#include "Commands/ReloadChannelCommand.hpp"
+#include "Commands/PrivateMessageCommand.hpp"
 
 #include "Discord/Utility.hpp"
 
@@ -28,7 +30,7 @@ const float gTokenPercentageToDropWhenFull = 0.25f;
 const uint32_t gSimultaneousCommandLimit = 3;
 
 // Qwen 3.8 supports reasoning strength, for fast messages and avoid the model looping use Low
-// Qwen3.8 comes with official support for reasoning_effort, which can be used to adjust reasoning depth and control cost :
+// Qwen 3.8 comes with official support for reasoning_effort, which can be used to adjust reasoning depth and control cost :
 // - xhigh(default) : for complex tasks demanding thorough analysis
 // - medium : balancing accuracy and speed
 // - low : efficient reasoning optimizing for speed and cost
@@ -199,6 +201,25 @@ bool LLMEngine::processMessages(Server* server, Channel* channel, const std::vec
     return true;
 }
 
+bool LLMEngine::processSystemMessage(Server* server, Channel* channel, std::string& message)
+{
+    std::vector<llama_token> systemHeader = tokenize(LLMFormat::systemHeader(), true);
+    std::vector<llama_token> systemEnd = tokenize(LLMFormat::userEnd(), true);
+
+    std::vector<llama_token> tokens = tokenize(LLMFormat::systemInstruction(message));
+    tokens.insert(tokens.begin(), systemHeader.begin(), systemHeader.end());
+    tokens.insert(tokens.end(), systemEnd.begin(), systemEnd.end());
+    // check if KV cache is big enough
+    if (gContextWindowSize <= (server->m_llmTokens.size() + tokens.size()))
+    {
+        return false;
+    }
+
+    decodeTokens(server->m_llmContext, tokens.data(), tokens.size());
+    server->m_llmTokens.insert(server->m_llmTokens.end(), tokens.begin(), tokens.end());
+    return true;
+}
+
 void LLMEngine::switchLLMChannel(Server* server, Channel* channel)
 {
     if (server->m_activeKVChannel == channel || channel == nullptr) {
@@ -221,49 +242,27 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
     const std::string botName = me.global_name.empty() ? me.username : me.global_name;
 
     std::vector<llama_token> headerTokens = tokenize(LLMFormat::assistantThinkingHeader(), true);
-    // const std::vector<llama_token> assistantTokens = tokenize(LLMFormat::answerHeader(botName, std::time(nullptr)), true);
-    // const std::vector<llama_token> assistantTokens = tokenize(LLMFormat::assistantHeader(), true);
     const std::vector<llama_token> endTokens = tokenize(LLMFormat::assistantEnd(), true);
-    // headerTokens.insert(headerTokens.end(), assistantTokens.begin(), assistantTokens.end());
 
     // Rough budget, ~2 tokens per word. Not enough room: reload the newest part of the history
     const size_t nCtx = llama_n_ctx(ctx);
     const size_t budget = headerTokens.size() + size_t(maxWords) * 2 + endTokens.size();
+    const size_t charPerWord = 8;
+    const size_t charBudget = maxWords * charPerWord;
     if (server->m_llmTokens.size() + budget >= nCtx)
     {
         resetChannelCacheFromHistory(server, channel);
     }
 
     // Keep the cache position, after the reset above which moves it
-    llama_memory_t mem = llama_get_memory(ctx);
-    const llama_pos answerStart = llama_memory_seq_pos_max(mem, 0) + 1;
-    const size_t tokenCountBefore = server->m_llmTokens.size();
+    LlamaCheckpoint checkPoint = takeLlamaCheckpoint(server, channel);
 
-    // Checkpoint for the rollback. Hybrid models (qwen35) have recurrent layers: their state is a
-    // running summary of the whole sequence, llama_memory_seq_rm can't cut its tail.
-    // PARTIAL_ONLY copies only that recurrent state (a few dozen MB), not the attention KV cache.
-    std::vector<uint8_t> checkpoint(llama_state_seq_get_size_ext(ctx, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
-    llama_state_seq_get_data_ext(ctx, checkpoint.data(), checkpoint.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
     // Rollback the cache to before the bot answer.
     // The posted answer comes back with the next catch up: the history log is the source of truth,
     // even for the bot, the answer must not be decoded twice.
     auto rollback = [&]()
     {
-        // Qwen use 2 style of layers:
-        // - Attention layer: storing a full KV cache, restoring means calling llama_memory_seq_rm
-        // - Reccurent layer: a small self updating matrix, it can't be cut, the answer is undone by restoring a snapshot llama_state_seq_set_data_ext
-        const bool restored = checkpoint.empty() ||
-            llama_state_seq_set_data_ext(ctx, checkpoint.data(), checkpoint.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) != 0;
-
-        if (restored && llama_memory_seq_rm(mem, 0, answerStart, -1))
-        {
-            server->m_llmTokens.resize(tokenCountBefore);
-            return;
-        }
-
-        // Slow but always correct: rebuild from the log, which doesn't contain the answer yet
-        std::cerr << "generateAnswer: rollback failed, rebuilding the cache of #" << channel->name << "\n";
-        resetChannelCacheFromHistory(server, channel);
+        restoreLLamaCheckpoint(server, channel, &checkPoint);
     };
 
     if (!decodeTokens(ctx, headerTokens.data(), headerTokens.size(), true))
@@ -302,8 +301,6 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
         }
         generatedWord.resize(n);
 
-        // std::cout << "generated: " << generatedWord << std::endl;
-
         // The model started a new "[date] author:" line: it is writing someone else's message
         answer += generatedWord;
 
@@ -316,7 +313,7 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
         server->m_llmTokens.push_back(token);
 
         // reach end
-        if (answer.size() > maxWords)
+        if (answer.size() > charBudget)
         {
             break;
         }
@@ -330,10 +327,52 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
     // -# 💭 ...
     stripThinkingTokens(answer);
 
-    // 5. remove potential "[2026-12-10 hh:mm:ss] CCPBot:" added by the bot
+    // 5. remove potential "[2026-12-10 hh:mm:ss] BotName:" added by the bot
     stripMessagingTokens(answer, botName);
 
     return answer;
+}
+
+LlamaCheckpoint LLMEngine::takeLlamaCheckpoint(Server* server, Channel* channel)
+{
+    LlamaCheckpoint checkPoint;
+    llama_context* ctx = server->m_llmContext;
+    llama_memory_t mem = llama_get_memory(ctx);
+
+    checkPoint.memoryPos = llama_memory_seq_pos_max(mem, 0) + 1;
+    checkPoint.tokenCountBefore = server->m_llmTokens.size();
+    // Checkpoint for the rollback. Hybrid models (qwen35) have recurrent layers: their state is a
+    // running summary of the whole sequence (a small matrix), llama_memory_seq_rm can't cut this.
+    // PARTIAL_ONLY copies only that recurrent state (a few dozen MB), not the attention KV cache.
+    checkPoint.internalState = std::vector<uint8_t>(llama_state_seq_get_size_ext(ctx, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY));
+    checkPoint.channelResetCounter = channel->cacheResetCounter;
+    llama_state_seq_get_data_ext(ctx, checkPoint.internalState.data(), checkPoint.internalState.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+    return checkPoint;
+}
+
+void LLMEngine::restoreLLamaCheckpoint(Server* server, Channel* channel, LlamaCheckpoint* checkPoint)
+{
+    // avoid restoring a checkpoint after a resetChannelCacheFromHistory
+    if (channel->cacheResetCounter > checkPoint->channelResetCounter)
+    {
+        llama_context* ctx = server->m_llmContext;
+        llama_memory_t mem = llama_get_memory(ctx);
+        // Qwen use 2 style of layers:
+            // - Attention layer: storing a full KV cache, restoring means calling llama_memory_seq_rm
+            // - Reccurent layer: a small self updating matrix, it can't be cut, the answer is undone by restoring a snapshot llama_state_seq_set_data_ext
+        const bool restored = checkPoint->internalState.empty() ||
+            llama_state_seq_set_data_ext(ctx, checkPoint->internalState.data(), checkPoint->internalState.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) != 0;
+
+        if (restored && llama_memory_seq_rm(mem, 0, checkPoint->memoryPos, -1))
+        {
+            server->m_llmTokens.resize(checkPoint->tokenCountBefore);
+            return;
+        }
+
+        // Slow but always correct: rebuild from the log, which doesn't contain the answer yet
+        std::cerr << "generateAnswer: rollback failed, rebuilding the cache of #" << channel->name << "\n";
+        resetChannelCacheFromHistory(server, channel);
+    }
 }
 
 // ---------------------- LLM cache ----------------------
@@ -544,12 +583,14 @@ void LLMEngine::resetChannelCacheFromHistory(Server* server, Channel* channel)
         std::cerr << "Failed to decode the history of channel " << channel->name << "\n";
         llama_memory_t mem = llama_get_memory(ctx);
         llama_memory_clear(mem, true);
+        channel->cacheResetCounter++;
         server->m_llmTokens.clear();
         server->m_llmCacheDirty = false;
         return;
     }
 
     std::cout << "KV cache for #" << channel->name << ": " << tokens.size() << " tokens decoded from the log\n";
+    channel->cacheResetCounter++;
     server->m_llmTokens = std::move(tokens);
     server->m_llmCacheDirty = true;
 }
@@ -613,6 +654,8 @@ void LLMEngine::exit()
     llama_backend_free();
 }
 
+// ---------------------- Event Loop ----------------------
+
 void LLMEngine::push(std::unique_ptr<ICommand> command)
 {
     {
@@ -633,12 +676,12 @@ void LLMEngine::requestInitServer(const dpp::guild& server)
     push(std::make_unique<InitServerCommand>(server));
 }
 
-void LLMEngine::requestPrompt(const dpp::snowflake& guildId, dpp::snowflake channelId, const std::string& message)
+void LLMEngine::requestPrompt(const dpp::snowflake& guildId, const dpp::snowflake& channelId, const std::string& message)
 {
     push(std::make_unique<PromptCommand>(guildId, channelId, message));
 }
 
-void LLMEngine::requestCatchUp(const dpp::snowflake& guildId, dpp::snowflake channelId)
+void LLMEngine::requestCatchUp(const dpp::snowflake& guildId, const dpp::snowflake& channelId)
 {
     push(std::make_unique<CatchUpCommand>(guildId, channelId));
 }
@@ -648,9 +691,19 @@ void LLMEngine::requestWipeServer(const dpp::snowflake& guildId)
     push(std::make_unique<WipeServerCommand>(guildId));
 }
 
-void LLMEngine::requestPurgeServerCache(const dpp::user& user, const dpp::snowflake& guildId, dpp::snowflake channelId)
+void LLMEngine::requestPurgeServerCache(const dpp::user& user, const dpp::snowflake& guildId, const dpp::snowflake& channelId)
 {
     push(std::make_unique<PurgeCacheCommand>(user, guildId, channelId));
+}
+
+void LLMEngine::requestReloadServer(const dpp::snowflake& guildId, const dpp::snowflake& channelId)
+{
+    push(std::make_unique<ReloadChannelCommand>(guildId, channelId));
+}
+
+void LLMEngine::requestPrivateMessage(const dpp::snowflake& guildId, const dpp::snowflake& channelId, const dpp::user& targetUser, const std::string& message)
+{
+    push(std::make_unique<PrivateMessageCommand>(guildId, channelId, targetUser, message));
 }
 
 void LLMEngine::stopEventLoop()

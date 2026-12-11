@@ -96,6 +96,23 @@ dpp::job sendChunks(dpp::cluster* bot, dpp::snowflake channelId, std::vector<std
     }
 }
 
+dpp::job sendPrivateChunks(dpp::cluster* bot, dpp::user targetUser, std::vector<std::string> chunks)
+{
+    for (const std::string& chunk : chunks)
+    {
+        dpp::message msg(chunk);
+        // Never ping anyone: avoid notifications on @everyone, @user, @role
+        msg.set_allowed_mentions(false, false, false, false);
+
+        dpp::confirmation_callback_t cb = co_await bot->co_direct_message_create(targetUser.id, msg);
+        if (cb.is_error())
+        {
+            std::cerr << "Failed to send a private message to " << targetUser.global_name << ": " << cb.get_error().message << "\n";
+            co_return;
+        }
+    }
+}
+
 dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::snowflake channelId, dpp::snowflake beforeId)
 {
     std::vector<dpp::message> all_messages;

@@ -56,13 +56,6 @@ void PromptCommand::process(LLMEngine* engine)
     // 3. generate answer
     std::string answer = engine->generateAnswer(serverPtr, channelPtr, 4000);
 
-    // a bit of polishing
-    // answer.replace()  <think>  :white_sun_cloud: :thinking: :white_sun_cloud:
-    // answer.replace()  </think>  :white_sun_cloud: :thinking: :white_sun_cloud:
-    // replaceAll(answer, "<think>", ":white_sun_cloud: :thinking: :white_sun_cloud:");
-    // replaceAll(answer, "<think>", "***** :thinking: *****");
-    // replaceAll(answer, "</think>", "***** :thinking: *****");
-
     std::cout << "***** bot answer ***** \n";
     std::cout << answer << "\n";
     std::cout << "********************** \n";

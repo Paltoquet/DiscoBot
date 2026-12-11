@@ -18,6 +18,19 @@ class LLMFormat;
 struct llama_vocab;
 struct llama_model;
 
+
+// Stores the llama context at an instant
+// Can be restored to forget about messages
+// Bot should not keep its messages in memory, same for private DM
+struct LlamaCheckpoint
+{
+    llama_pos memoryPos; // llama_memory_seq_pos_max(mem, 0) + 1;
+    size_t tokenCountBefore; // server->m_llmTokens.size();
+    std::vector<uint8_t> internalState; // llama_state_seq_get_data_ext(ctx, checkpoint.data(), checkpoint.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY);
+    // If the cache was reset because not enough room, we don't restore
+    uint32_t channelResetCounter;
+};
+
 // ---------------------- LLMEngine ----------------------
 class LLMEngine
 {
@@ -37,10 +50,12 @@ public:
 public:
     // Thread safe, can be called from any DPP callback.
     void requestInitServer(const dpp::guild& server);
-    void requestPrompt(const dpp::snowflake& guildId, dpp::snowflake channelId, const std::string& message);
-    void requestCatchUp(const dpp::snowflake& guildId, dpp::snowflake channelId);
+    void requestPrompt(const dpp::snowflake& guildId, const dpp::snowflake& channelId, const std::string& message);
+    void requestCatchUp(const dpp::snowflake& guildId, const dpp::snowflake& channelId);
     void requestWipeServer(const dpp::snowflake& guildId);
-    void requestPurgeServerCache(const dpp::user& user, const dpp::snowflake& guildId, dpp::snowflake channelId);
+    void requestPurgeServerCache(const dpp::user& user, const dpp::snowflake& guildId, const dpp::snowflake& channelId);
+    void requestReloadServer(const dpp::snowflake& guildId, const dpp::snowflake& channelId);
+    void requestPrivateMessage(const dpp::snowflake& guildId, const dpp::snowflake& channelId, const dpp::user& targetUser, const std::string& message);
     bool isFullOfRequests();
 
     // Chatbot session
@@ -56,6 +71,10 @@ public:
     std::vector<llama_token> loadSystemTokens();
     // Generates the bot's next message in the active channel and keeps it in the KV cache.
     std::string generateAnswer(Server* server, Channel* channel, uint32_t maxWords = 256);
+    bool processSystemMessage(Server* server, Channel* channel, std::string& message);
+
+    LlamaCheckpoint takeLlamaCheckpoint(Server* server, Channel* channel);
+    void restoreLLamaCheckpoint(Server* server, Channel* chanel, LlamaCheckpoint* checkPoint);
 
 public:
     dpp::cluster* bot() { return m_bot; }

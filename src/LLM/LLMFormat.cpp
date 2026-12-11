@@ -28,6 +28,13 @@ LLMFormat LLMFormat::fromDiscordMessage(const dpp::message& msg)
     return result;
 }
 
+LLMFormat LLMFormat::systemInstruction(const std::string& inst)
+{
+    LLMFormat result;
+    result.content = inst;
+    return result;
+}
+
 LLMFormat LLMFormat::userHeader()
 {
     LLMFormat result;
@@ -36,6 +43,20 @@ LLMFormat LLMFormat::userHeader()
 }
 
 LLMFormat LLMFormat::userEnd()
+{
+    LLMFormat result;
+    result.content = "<|im_end|>\n";
+    return result;
+}
+
+LLMFormat LLMFormat::systemHeader()
+{
+    LLMFormat result;
+    result.content = "<|im_start|>system\n";
+    return result;
+}
+
+LLMFormat LLMFormat::systemEnd()
 {
     LLMFormat result;
     result.content = "<|im_end|>\n";

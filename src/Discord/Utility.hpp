@@ -6,6 +6,7 @@
 
 std::vector<std::string> splitForDiscord(const std::vector<std::string>& lines);
 dpp::job sendChunks(dpp::cluster* bot, dpp::snowflake channelId, std::vector<std::string> chunks);
+dpp::job sendPrivateChunks(dpp::cluster* bot, dpp::user targetUser, std::vector<std::string> chunks);
 dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::snowflake channelId, dpp::snowflake beforeId = 0);
 dpp::task<std::vector<dpp::message>> fetchAllMessagesSince(dpp::cluster& bot, dpp::snowflake channelId, std::time_t since);
 void removeThinkingFromDiscordMessages(std::vector<dpp::message>& messages);

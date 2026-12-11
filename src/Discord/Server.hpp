@@ -29,6 +29,7 @@ struct Channel {
 
     // Message processing
     time_t lastMessageSent = 0;
+    uint32_t cacheResetCounter = 0;
 
     // Compares what the server description stores (see channelToJson).
     // sortingPriority is skipped: Discord's position on one side, the saved index on the other.

@@ -26,11 +26,16 @@ private:
 public:
     static LLMFormat fromJSON(const nlohmann::json& json);
     static LLMFormat fromDiscordMessage(const dpp::message& msg);
+    static LLMFormat systemInstruction(const std::string& inst);
 
     // "opens the user's turn before appending messages
     static LLMFormat userHeader();
     // "terminate user's turn
     static LLMFormat userEnd();
+    // "opens the system's turn before appending messages
+    static LLMFormat systemHeader();
+    // "terminate system's turn
+    static LLMFormat systemEnd();
     // "opens the assistant's turn before appending messages, no thinking
     static LLMFormat assistantNoThinkingHeader();
     // "opens the assistant's turn before appending messages, thinking on

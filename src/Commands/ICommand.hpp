@@ -27,6 +27,8 @@ public:
         PROMPT,
         PURGE,
         WIPE,
+        RELOAD,
+        PRIVATE_DM,
         UNKNOWN
     };
 
