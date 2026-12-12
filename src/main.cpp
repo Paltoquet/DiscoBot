@@ -207,8 +207,8 @@ int main() {
         }
     });
 
-    // Connect in the background (DPP threads), then use the main thread as the
-    // LLM thread: run() blocks until gLLMEngine->stop() is called.
+    // DPP threads are still processing shards in the background
+    // main thread become the LLM thread: run() blocks until gLLMEngine->stop() is called.
     bot.start(dpp::st_return);
     gLLMEngine->runEventLoop();
 

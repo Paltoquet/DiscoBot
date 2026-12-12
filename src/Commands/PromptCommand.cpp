@@ -4,6 +4,7 @@
 
 #include "LLM/LLMEngine.hpp"
 #include "Discord/Utility.hpp"
+#include "Discord/TypingIndicator.hpp"
 
 #include <iostream>
 
@@ -22,6 +23,9 @@ PromptCommand::PromptCommand(const dpp::snowflake& guildId, const dpp::snowflake
 
 void PromptCommand::process(LLMEngine* engine)
 {
+    TypingIndicator typingIndicator = TypingIndicator(engine->bot(), m_channelId);
+    typingIndicator.startTyping();
+
     Server* serverPtr = findServer(m_guildId);
     if (!serverPtr)
     {
@@ -61,6 +65,5 @@ void PromptCommand::process(LLMEngine* engine)
     std::cout << "********************** \n";
 
     // 4. send response to bot
-    dpp::cluster* bot = engine->bot();
     sendChunks(engine->bot(), m_channelId, splitForDiscord( { answer }));
 }
