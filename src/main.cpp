@@ -1,9 +1,6 @@
 // DiscoBot - a minimal D++ (DPP) Discord bot showcase.
 //
-// Set the DISCORD_TOKEN environment variable to your bot token before running.
-// Optionally set DISCORD_GUILD_ID to register commands instantly on one server
-// (global commands can take a while to show up).
-// 
+// Set the DISCORD_TOKEN and DISCO_BOT_LLM environment variable to your bot token before running.
 // Bots can be configured on:
 // https://discord.com/developers/applications/
 // Don't forged the content message permission

@@ -548,7 +548,9 @@ void LLMEngine::loadChannelCache(Server* server, Channel* channel)
             }
 
             if (byteread > 0) {
+                std::cout << " ################################# " << std::endl;
                 std::cout << "Memory of #" << channel->name << " changed, rebuilding the KV cache\n";
+                std::cout << " ################################# " << std::endl;
             }
         }
         llama_memory_clear(mem, true);
