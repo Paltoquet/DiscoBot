@@ -1,14 +1,19 @@
 # DiscoBot
 
-DiscoBot is a simple LLM project allowing you to host your local LLM in your discord servers.<br/>
-Each discord channel has its own context, the bot do not remember things across channel and servers.<br/>
-We use the [llamacpp](https://github.com/ggml-org/llama.cpp) for loading the LLM and the [DPP](https://dpp.dev/) library for interacting with discord.<br/>
-Llamacpp is linked statically, we force people to build it manually with their custom configuration (Vulkan, SIMD, ...), the lib binaries need to be copied to _DiscoBot\ThirdParty\llamacpp_
+**DiscoBot** hosts your local LLM in your Discord servers.
 
-# Model tested
-- The bot bas been running on on [Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B), the syntax has been formatted toward their [jinja](https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/chat_template.jinja) template
-- We recently updated toward Qwen4
-- you will need a .gguf file (format supported by llama.cpp and ggml), either download a already formatted file on their huggingface repo [Qwen4](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF) or download the [original](https://huggingface.co/collections/Qwen/qwen4) and run it against llamacpp convert_hf_to_gguf.py. Qwen4 needs llama.cpp from Dec 3 or later.
+- **Each Discord channel has its own context.** The bot does not remember anything across channels or servers.
+- **[llama.cpp](https://github.com/ggml-org/llama.cpp)** runs the model and **[DPP](https://dpp.dev/)** talks to Discord.
+- **llama.cpp is linked statically.** You build it yourself with the backend and options that suit your machine (Vulkan, CUDA, SIMD, ...), then copy the libs into `ThirdParty/llamacpp` (see [How to build](#how-to-build)).
+
+# Models tested
+
+- **[Qwen3.8-27B](https://huggingface.co/Qwen/Qwen3.8-27B)**: the prompt format follows its [chat template](https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/chat_template.jinja).
+- **[Qwen4](https://huggingface.co/collections/Qwen/qwen4)**: recently added. **Needs llama.cpp from December 3, 2026 or later.**
+
+You need the model as a **`.gguf`** file, the format llama.cpp loads. Either:
+- download a ready-made one, for example [`ggml-org/Qwen4-35B-A3B-GGUF`](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF), or
+- download the [original weights](https://huggingface.co/collections/Qwen/qwen4) and convert them with llama.cpp's `convert_hf_to_gguf.py`.
 
 # Features
 - Multi channel bots, each discord channel has its own cache and history
@@ -19,31 +24,46 @@ Llamacpp is linked statically, we force people to build it manually with their c
     - pm 'user' 'message': ask the bot to send a private message to the user using the channel cache and the 'message' instructions
 
 # Files
-- Every Server and channels are going to be listed in the ```data/``` subfolder at the root of this repo
-- A description of all the servers channel is available in <ServerName>.json
-- All the history logs are going to be saved using a readable <ChannelName>.jsonl format, used to rebuild the cache if necessary
-- A <ChannelName>.md can be added to provide context to the bot
-- The current kv cache is stored and reloaded from <ChannelName>.kv file
-- You can freely update those files, if the .md file change, a full kv cache rebuild will be triggered
-- data/
-    - Server1/
-        - Server1.json
-        - channel/
-            - Channel1.jsonl
-            - Channel1.kv
-            - (optional) Channel1.md
-            - Channel2.jsonl
-            - ...
-    - Server2/
-        - channel/
-            - talkischeap.jsonl
-            - talkischeap.kv
+
+Everything the bot stores lives in the **`data/`** folder at the root of this repo:
+
+| File | What it holds |
+|---|---|
+| `<ServerName>.json` | Description of the server's channels |
+| `channel/<ChannelName>.jsonl` | Readable history log, used to rebuild the cache when needed |
+| `channel/<ChannelName>.kv` | Saved KV cache, reloaded at startup |
+| `channel/<ChannelName>.md` | *(optional)* Extra context for the bot |
+
+```
+data/
+    Server1/
+        Server1.json
+        channel/
+            Channel1.jsonl
+            Channel1.kv
+            Channel1.md        (optional)
+            Channel2.jsonl
+            ...
+    Server2/
+        channel/
+            talkischeap.jsonl
+            talkischeap.kv
+```
+
+**You can edit these files freely.** If a channel's `.md` file changes, the bot rebuilds that channel's KV cache from scratch.
 
 # How to build
-Windows only tested for now.
-**Prerequisites:** Visual Studio 2022 or newer with the C++ workload, CMake 3.16+, Git, and (optionally) the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home) (`VULKAN_SDK` must be set).
+
+**Tested on Windows only** for now.
+
+**Prerequisites:**
+- **Visual Studio 2022** or newer, with the C++ workload
+- **CMake 3.16+**
+- **Git**
+- **[Vulkan SDK](https://vulkan.lunarg.com/sdk/home)**, with `VULKAN_SDK` set. Required as `CMakeLists.txt` stands; see [Other backends](#other-backends) to use something else.
 
 ### 1. Build llama.cpp as a static library
+
 ```
 git clone https://github.com/ggml-org/llama.cpp.git
 cd llama.cpp
@@ -51,9 +71,10 @@ cmake -B build-static -DGGML_VULKAN=ON -DBUILD_SHARED_LIBS=OFF -DLLAMA_BUILD_TES
 cmake --build build-static --config Release --target llama
 cmake --build build-static --config Debug --target llama
 ```
-Building the `llama` target also builds the ggml libraries it depends on. You only need Debug if you plan to debug DiscoBot.
+Building the `llama` target also builds the ggml libraries it depends on.
 
 ### 2. Clone DiscoBot and DPP
+
 ```
 git clone https://github.com/Paltoquet/DiscoBot.git
 cd DiscoBot
@@ -62,7 +83,8 @@ git -C ThirdParty/DPP checkout c5b0ab84a76865cd108cab58335b28aef92a4db6
 ```
 
 ### 3. Copy llama.cpp into `ThirdParty/llamacpp`
-DiscoBot already includes the headers. You still need to copy them if your llama.cpp checkout is newer, because headers and libs must come from the same version.
+
+DiscoBot already includes the headers. **Copy them again if your llama.cpp checkout is newer**, because headers and libs must come from the same version.
 
 Copy these files from your llama.cpp checkout into DiscoBot. `<Config>` is `Release` or `Debug`.
 
@@ -76,9 +98,10 @@ Copy these files from your llama.cpp checkout into DiscoBot. `<Config>` is `Rele
 | `build-static/ggml/src/<Config>/ggml-cpu.lib` | `ThirdParty/llamacpp/lib/<Config>/` |
 | `build-static/ggml/src/ggml-vulkan/<Config>/ggml-vulkan.lib` | `ThirdParty/llamacpp/lib/<Config>/` |
 
-For Debug, also copy the `.pdb` file that sits next to each `.lib` (same folder, same name), so you can step into llama.cpp and avoid LNK4099 warnings.
+**For Debug, also copy the `.pdb` file next to each `.lib`** (same folder, same name), so you can step into llama.cpp
 
 The result should look like this:
+
 ```
 ThirdParty/llamacpp/
     include/
@@ -109,24 +132,29 @@ ThirdParty/llamacpp/
 To use a backend other than Vulkan, build llama.cpp with that backend's flag (for example `-DGGML_CUDA=ON`), copy its lib instead, and edit the vulkan llamacpp block in `CMakeLists.txt` (the lib list and `find_package(Vulkan)`).
 
 ### 4. Build DiscoBot
+
+I advise to open the folder in cmake gui and configure your generator (Visual Studio), else you can open a terminal and
 ```
-cmake -B build or use cmake gui
+cmake -B build
 cmake --build build --config Release
 ```
-Or open `build/DiscoBot.sln` in Visual Studio. DiscoBot is already set as the startup project.
 
 # Setting up your bot
-Follow the DPP [guide](https://dpp.dev/creating-a-discord-bot.html) on how to setup a discord application.
-Make sure to add permission for Message Content Intent.
-Once done add new system environment variable for the Discord token and one for the path to the LLM .gguf
-- DISCO_BOT_TOKEN -> should be ~70 characters of giberrish
-- DISCO_BOT_LLM -> C:\Users\User\Workspace\Qwen\Qwen3.8-27B-FP8\Qwen3.8-27B-Q8_0.gguf
-- note SERVER_DATA_DIR is set in the CMakeLists.txt to "${CMAKE_CURRENT_SOURCE_DIR}/data"
 
+1. Create a Discord application by following DPP's [guide](https://dpp.dev/creating-a-discord-bot.html).
+2. In the Discord Developer Portal, under **Bot**, turn on **Message Content Intent**. Without it the bot cannot read messages.
+3. Set two **system environment variables**:
 
-# Things to have a look
+| Variable | Value |
+|---|---|
+| `DISCO_BOT_TOKEN` | Your bot token, about 70 characters of gibberish. **Keep it secret.** |
+| `DISCO_BOT_LLM` | Full path to your `.gguf` file, for example `C:\Users\User\Workspace\Qwen\Qwen3.8-27B-FP8\Qwen3.8-27B-Q8_0.gguf` |
 
-- Context window, temperature and sampler parameters can be configured in LLMEngine.cpp ```registerLLMServer```
-- You can tune the reasoning strength using gReasoningEffort in LLMEngine.cpp
-- Each channel can store a <ChannelName>.md file, updating the <channelName>.md file will trigger a full history reprocess
-- Bot message are decoded by the llmEngine and stored in the kvcache during ```generateAnswer```. Right after we finish processing the answer, we forgot about it so that the next chatlog catchup retrieve its content. The chat history log is the source of truth, we don't want the bot to parse its messages twice.
+> **Note:** the `data/` folder is fixed at build time. `CMakeLists.txt` sets the `DISCORD_DATA_DIR` option to `${CMAKE_CURRENT_SOURCE_DIR}/data`
+
+# Things to have a look at
+
+- **Context window, temperature and sampler settings:** `registerLLMServer` in `LLMEngine.cpp`.
+- **Reasoning strength:** `gReasoningEffort` in `LLMEngine.cpp`.
+- **Channel memory:** editing a channel's `<ChannelName>.md` file triggers a full reprocessing of its history.
+- **The chat history log is the source of truth.** The bot's replies are decoded by the LLM engine and stored in the KV cache during `generateAnswer`. As soon as a reply is done, the bot drops it from the cache, so the next history catch-up reads it back from the log. **The bot never processes its own messages twice.**
