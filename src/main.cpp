@@ -183,6 +183,7 @@ int main() {
             [&](const auto& mention) { return mention.first.id == bot.me.id; });
         if (botTagged)
         {
+            std::lock_guard lock(gServerListLock);
             if (!gLLMEngine->isFullOfRequests())
             {
                 // Discord shows it ~10 s or until the bot posts a message
@@ -199,8 +200,14 @@ int main() {
         // catch up command
         if (event.msg.content.find("catchup") != std::string::npos)
         {
-            gLLMEngine->requestCatchUp(event.msg.guild_id, event.msg.channel_id);
-            return;
+            const dpp::user& user = event.msg.author;
+            dpp::channel* c = dpp::find_channel(event.msg.channel_id);
+            dpp::permission perms = c ? c->get_user_permissions(event.msg.member) : dpp::permission();
+            if (perms.has(dpp::p_administrator))
+            {
+                gLLMEngine->requestCatchUp(event.msg.guild_id, event.msg.channel_id);
+                return;
+            }
         }
     });
 
