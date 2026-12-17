@@ -224,7 +224,7 @@ void removeThinkingFromDiscordMessages(std::vector<dpp::message>& messages)
 
 // Turns "<think> reasoning </think> reply" into Discord subtext lines followed by the reply.
 // Every reasoning line gets the "-# 💭 " prefix
-void stripThinkingTokens(std::string& answer)
+void formatThinkingTokens(std::string& answer)
 {
     static constexpr std::string_view kOpenTag = "<think>";
     static constexpr std::string_view kCloseTag = "</think>";
@@ -288,6 +288,19 @@ void stripThinkingTokens(std::string& answer)
     result += reply;
 
     answer = std::move(result);
+}
+
+void removeThinking(std::string& answer)
+{
+    const std::string kOpenTag = "<think>";
+    const std::string kCloseTag = "</think>";
+
+    for (size_t pos = answer.rfind(kCloseTag); pos != std::string::npos; pos = answer.rfind(kCloseTag))
+    {
+        size_t start = answer.rfind(kOpenTag, pos);
+        start = start != std::string::npos ? start : 0;
+        answer.erase(answer.begin() + start, answer.begin() + pos + kCloseTag.size());
+    }
 }
 
 // Removes the "[date] Author: " prefixes the model might add from the history log

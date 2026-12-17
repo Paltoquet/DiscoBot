@@ -58,7 +58,8 @@ void PromptCommand::process(LLMEngine* engine)
     catchUpCommand.process(engine);
 
     // 3. generate answer
-    std::string answer = engine->generateAnswer(serverPtr, channelPtr, 4000);
+    bool hideThinking = channelPtr->name.find("murder_party") != std::string::npos;
+    std::string answer = engine->generateAnswer(serverPtr, channelPtr, 4000, hideThinking);
 
     std::cout << "***** bot answer ***** \n";
     std::cout << answer << "\n";

@@ -7,6 +7,12 @@
 #include <json.hpp>
 #include <dpp/dpp.h>
 
+// Some little differences between Qwen 3.8 and 4.0 regarding new line in <think></think> and before <im_end>
+// https://huggingface.co/Qwen/Qwen3.8-27B/blob/main/chat_template.jinja
+// https://github.com/ggml-org/llama.cpp/blob/master/models/templates/Qwen4-35B-A3B.jinja
+// #define QWEN_3_8
+#define QWEN_4_0 
+
 LLMFormat LLMFormat::fromJSON(const nlohmann::json& json)
 {
     LLMFormat result;
@@ -20,8 +26,11 @@ LLMFormat LLMFormat::fromDiscordMessage(const dpp::message& msg)
     LLMFormat result;
     auto utc_sec = std::chrono::floor<std::chrono::seconds>(
         std::chrono::system_clock::from_time_t(msg.sent));
-
+#ifdef QWEN_3_8
     result.content = std::format("[{:%Y-%m-%d %H:%M:%S}] {}: {}\n",
+#else
+    result.content = std::format("[{:%Y-%m-%d %H:%M:%S}] {}: {}",
+#endif
         utc_sec,
         msg.author.global_name.empty() ? msg.author.username : msg.author.global_name, 
         msg.content);
@@ -68,7 +77,11 @@ LLMFormat LLMFormat::assistantNoThinkingHeader()
     LLMFormat result;
     result.content = "<|im_start|>assistant\n";
     // from the jinja template
+#ifdef QWEN_3_8
     result.content += "<think>\n</think>\n";
+#else
+    result.content += "<think></think>";
+#endif
     return result;
 }
 
@@ -77,7 +90,11 @@ LLMFormat LLMFormat::assistantThinkingHeader()
     LLMFormat result;
     result.content = "<|im_start|>assistant\n";
     // from the jinja template
+#ifdef QWEN_3_8
     result.content += "<think>\n";
+#else
+    result.content += "<think>";
+#endif
     return result;
 }
 
@@ -95,7 +112,11 @@ LLMFormat LLMFormat::startAnswer(const std::string& author, std::time_t sent)
         std::chrono::system_clock::from_time_t(sent));
 
     result.content = "<|im_start|>user\n";
+#ifdef QWEN_3_8
     result.content += std::format("[{:%Y-%m-%d %H:%M:%S}] {}:\n", utc_sec, author);
+#else
+    result.content += std::format("[{:%Y-%m-%d %H:%M:%S}] {}:", utc_sec, author);
+#endif
     result.content += "<|im_end|>\n";
     return result;
 }

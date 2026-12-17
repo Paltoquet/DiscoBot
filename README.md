@@ -5,6 +5,7 @@
 - **Each Discord channel has its own context.** The bot does not remember anything across channels or servers.
 - **[llama.cpp](https://github.com/ggml-org/llama.cpp)** runs the model and **[DPP](https://dpp.dev/)** talks to Discord.
 - **llama.cpp is linked statically.** You build it yourself with the backend and options that suit your machine (Vulkan, CUDA, SIMD, ...), then copy the libs into `ThirdParty/llamacpp` (see [How to build](#how-to-build)).
+- This project is aimed at programmer, it's not a standalone executable. No license, feel free to clone and fork for your own usage.
 
 # Models tested
 
@@ -14,6 +15,9 @@
 You need the model as a **`.gguf`** file, the format llama.cpp loads. Either:
 - download a ready-made one, for example [`ggml-org/Qwen4-35B-A3B-GGUF`](https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF), or
 - download the [original weights](https://huggingface.co/collections/Qwen/qwen4) and convert them with llama.cpp's `convert_hf_to_gguf.py`.
+- There are some formatting discrepanciens between QWen 3.8 and QWen 4.0, you can have a look to ```#define QWEN_4_0``` in _DiscoBot\src\LLM\LLMFormat.cpp_. Migrating to a Jinja parser would be a nice feature, though doing it manually has been great learning.
+
+> **Note:** Currently using QWen4.0 and some abliterated model on a amd ryzen ai max+ 395 with decent token per second, feels engaging enough.
 
 # Features
 - Multi channel bots, each discord channel has its own cache and history

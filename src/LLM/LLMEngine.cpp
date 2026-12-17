@@ -234,7 +234,7 @@ void LLMEngine::switchLLMChannel(Server* server, Channel* channel)
     server->m_activeKVChannel = channel;
 }
 
-std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t maxWords)
+std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t maxWords, bool hideThinking)
 {
     llama_context* ctx = server->m_llmContext;
     // 1. Open the bot's turn with the same "[date] author: " prefix as the history,
@@ -292,12 +292,14 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
         }
 
         // special = false: never render control tokens in a Discord message
-        int32_t n = llama_token_to_piece(m_vocab, token, generatedWord.data(), int32_t(generatedWord.size()), 0, false);
+        // switch to true so we can remove the <think> stuff and add a bit of formatting
+        bool generateControlToken = true;
+        int32_t n = llama_token_to_piece(m_vocab, token, generatedWord.data(), int32_t(generatedWord.size()), 0, generateControlToken);
         // n > 0 buffer was big enough, < 0 need to be reallocated
         if (n < 0)
         {
             generatedWord.resize(-n);
-            n = llama_token_to_piece(m_vocab, token, generatedWord.data(), int32_t(generatedWord.size()), 0, false);
+            n = llama_token_to_piece(m_vocab, token, generatedWord.data(), int32_t(generatedWord.size()), 0, generateControlToken);
         }
         generatedWord.resize(n);
 
@@ -325,8 +327,14 @@ std::string LLMEngine::generateAnswer(Server* server, Channel* channel, uint32_t
     // 4. Format the <think> </think> reasoning into Discord subtext lines
     // -# 💭 ...
     // -# 💭 ...
-    stripThinkingTokens(answer);
-
+    if (!hideThinking)
+    {
+        formatThinkingTokens(answer);
+    }
+    else
+    {
+        removeThinking(answer);
+    }
     // 5. remove potential "[2026-12-10 hh:mm:ss] BotName:" added by the bot
     stripMessagingTokens(answer, botName);
 

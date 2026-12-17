@@ -10,7 +10,8 @@ dpp::job sendPrivateChunks(dpp::cluster* bot, dpp::user targetUser, std::vector<
 dpp::task<std::vector<dpp::message>> fetchAllMessages(dpp::cluster& bot, dpp::snowflake channelId, dpp::snowflake beforeId = 0);
 dpp::task<std::vector<dpp::message>> fetchAllMessagesSince(dpp::cluster& bot, dpp::snowflake channelId, std::time_t since);
 void removeThinkingFromDiscordMessages(std::vector<dpp::message>& messages);
-void stripThinkingTokens(std::string& answer);
+void formatThinkingTokens(std::string& answer);
+void removeThinking(std::string& answer);
 void stripMessagingTokens(std::string& answer, const std::string& botName);
 bool isGuildAdmin(dpp::snowflake guildId, const dpp::user& user);
 dpp::message createAdminMesssage(const dpp::user& user, const std::string& message);

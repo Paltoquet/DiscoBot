@@ -70,7 +70,7 @@ public:
     // Tokens of the system user, use for reasoning parameters
     std::vector<llama_token> loadSystemTokens();
     // Generates the bot's next message in the active channel and keeps it in the KV cache.
-    std::string generateAnswer(Server* server, Channel* channel, uint32_t maxWords = 256);
+    std::string generateAnswer(Server* server, Channel* channel, uint32_t maxWords = 256, bool hideThinking = false);
     bool processSystemMessage(Server* server, Channel* channel, std::string& message);
 
     LlamaCheckpoint takeLlamaCheckpoint(Server* server, Channel* channel);
