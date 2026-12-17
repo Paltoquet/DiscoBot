@@ -152,6 +152,8 @@ cmake --build build --config Release
 
 > **Note:** the `data/` folder is fixed at build time. `CMakeLists.txt` sets the `DISCORD_DATA_DIR` option to `${CMAKE_CURRENT_SOURCE_DIR}/data`
 
+If you want to iterate over models and bots, just change the string ```modelPath``` and ```token``` in main.cpp l:63
+
 # Things to have a look at
 
 - **Context window, temperature and sampler settings:** `registerLLMServer` in `LLMEngine.cpp`.

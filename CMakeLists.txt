@@ -49,8 +49,10 @@ target_link_libraries(DiscoBot PRIVATE
     "${LLAMACPP_DIR}/lib/$<CONFIG>/llama.lib"
     "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml.lib"
     "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml-cpu.lib"
+    "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml-base.lib"
+    # VULKAN's deps
     "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml-vulkan.lib"
-    "${LLAMACPP_DIR}/lib/$<CONFIG>/ggml-base.lib")
+    "${LLAMACPP_DIR}/lib/$<CONFIG>/shaderc_combined.lib")
 
 # The static Vulkan backend needs vulkan-1.lib from the Vulkan SDK
 find_package(Vulkan REQUIRED)
